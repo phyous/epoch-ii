@@ -105,6 +105,8 @@ const FOLD_IMPORTANT_MS = 9000;
 export class Notifications {
   items: Notif[] = [];
   private host: NotifHost;
+  private seen = new Map<string, { first: number; last: number }>();
+  private seenGame: unknown = null;
   private foldTimer: number | null = null;
   private listOpen = false;
 
@@ -119,6 +121,19 @@ export class Notifications {
   /** Add (or refresh) a notification; newest first. */
   push(n: Omit<Notif, 'turn' | 'born' | 'unread'> & { turn?: number }): void {
     const turn = n.turn ?? this.host.game?.turn ?? 0;
+    // STALE-TOAST-THIS-TURN (b229 #1): the b228 first-seen rule for every chip, not only
+    // report lines: a notice pushed again on the next turn (a standing "builds Warrior", a
+    // line the report repeats) keeps the turn it first showed instead of reading 'this turn'
+    // again. Only an unbroken run of turns carries it.
+    if (this.seenGame !== this.host.game) {
+      this.seenGame = this.host.game;
+      this.seen = new Map();
+    }
+    const seen = this.seen.get(n.text);
+    const first = seen && seen.last >= turn - 1 && seen.first < turn ? seen.first : turn;
+    this.seen.set(n.text, { first, last: turn });
+    if (this.seen.size > 400) this.seen.delete(this.seen.keys().next().value as string);
+    if (first < turn && (n.newsTurn === undefined || n.newsTurn > first)) n = { ...n, newsTurn: first };
     // TICKER-DUPLICATES (b176-8, Kish starving each turn): the same notice again replaces the
     // older copy instead of stacking (now · T121 · T122).
     this.items = this.items.filter((o) => o.id !== n.id && o.text !== n.text);

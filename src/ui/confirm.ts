@@ -90,13 +90,27 @@ export function confirmDialog(app: App, o: ConfirmOpts): Promise<boolean> {
   });
 }
 
+/** JOIN-CITY-CONFIRM-DEAD (b229): every two-step confirm (Join City, Disband on the map and
+ *  in the city, Buy) shares one window, long enough for a player who reads the button (or a
+ *  screenshot-paced click) before the second plain click. */
+export const TWO_STEP_ARM_MS = 12_000;
+
+/** b229: an armed button under the pointer never lapses; the expiry waits until it leaves. */
+export function lapseUnlessHovered(isHovered: () => boolean, expire: () => void, retry = 250): void {
+  const step = () => {
+    if (isHovered()) window.setTimeout(step, retry);
+    else expire();
+  };
+  step();
+}
+
 const armTimers = new WeakMap<HTMLElement, number>();
 
 /**
  * Two-tap arming. The first press relabels the button (`armedLabel`) and returns false;
  * a second press within `ms` returns true. The label reverts on its own.
  */
-export function armOrConfirm(btn: HTMLElement, armedLabel: string, ms = 3500): boolean {
+export function armOrConfirm(btn: HTMLElement, armedLabel: string, ms = TWO_STEP_ARM_MS): boolean {
   if (btn.dataset.armed === '1') {
     const t = armTimers.get(btn);
     if (t) window.clearTimeout(t);
@@ -111,12 +125,12 @@ export function armOrConfirm(btn: HTMLElement, armedLabel: string, ms = 3500): b
   sfxUiClick();
   armTimers.set(
     btn,
-    window.setTimeout(() => {
+    window.setTimeout(() => lapseUnlessHovered(() => btn.isConnected && btn.matches(':hover'), () => {
       if (!btn.isConnected) return;
       delete btn.dataset.armed;
       btn.classList.remove('armed');
       btn.innerHTML = original;
-    }, ms)
+    }), ms)
   );
   return false;
 }
@@ -177,7 +191,7 @@ export function armOrConfirmCountdown(btn: HTMLElement, o: ArmCountdown, onExpir
     }
     paint();
   }, 250);
-  const t = window.setTimeout(() => {
+  const t = window.setTimeout(() => lapseUnlessHovered(() => btn.isConnected && btn.matches(':hover'), () => {
     stop();
     if (!btn.isConnected) return;
     delete btn.dataset.armed;
@@ -185,7 +199,7 @@ export function armOrConfirmCountdown(btn: HTMLElement, o: ArmCountdown, onExpir
     btn.style.removeProperty('--arm-left');
     btn.innerHTML = original;
     onExpire?.();
-  }, o.ms);
+  }), o.ms);
   countdownTimers.set(btn, { t, iv });
   return false;
 }

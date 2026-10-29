@@ -7913,7 +7913,8 @@ export class Game {
       const refund = sellBuildingRefund(pick.id);
       civ.gold += refund;
       const name = BUILDINGS.find((b) => b.id === pick.id)?.name ?? pick.id;
-      const msg = `Treasury empty! ${pick.city.name} sold its ${name} for ${refund} gold.`;
+      // b229: say how to stop it (QA: one Merchant warning, then a Temple was gone).
+      const msg = `Treasury empty! ${pick.city.name} sold its ${name} for ${refund} gold. Upkeep is ${cost} gold a turn: raise taxes (Tax Rates) or sell a building yourself to choose which goes.`;
       if (civ.id === this.config.playerCivId) this.log(msg, 'city', pick.city);
       else this.logQuiet(msg, 'city', pick.city);
     }
@@ -8843,7 +8844,17 @@ export class Game {
       const next = q.shift()!;
       const b = BUILDINGS.find((x) => x.id === next);
       if (b && !b.spacePart && city.buildings.includes(next)) continue;
-      if (!this.cityCanProduce(city, next)) continue;
+      if (!this.cityCanProduce(city, next)) {
+        // QUEUE-ADD-DROPPED (b229): a queued item the city can no longer build used to vanish
+        // without a word (QA: "the queued Settler was dropped"); the city now says what it
+        // skipped and why.
+        if (city.civId === this.config.playerCivId) {
+          const nm = UNIT_TYPES.find((u) => u.id === next)?.name ?? b?.name ?? next;
+          const why = this.productionLockReason(city, next);
+          this.log(`${city.name} skipped ${nm} from the queue${why ? `: ${why.replace(/\.$/, '').replace(/^./, (c) => c.toLowerCase())}` : ''}.`, 'city', city);
+        }
+        continue;
+      }
       city.production = next;
       city.queue = q;
       // QUEUE-DUPLICATE-IMPROVEMENT: the promoted improvement leaves no copy behind.

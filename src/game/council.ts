@@ -9,7 +9,7 @@ import type { Game } from './game';
 import type { City, Unit } from './types';
 import { CIVS, TECHS, BARBARIAN_CIV_ID, BUILDINGS } from './types';
 import { calcCityYield, isInDisorder, civBuildingMaintenance, foodNeeded } from './economy';
-import { estimateResearchTurns, unlockedUnits, adviseResearch } from './tech';
+import { estimateResearchTurns, unlockedUnits, adviseResearch, canProduce } from './tech';
 import { effectiveAttitude } from './diplomacy';
 import { ensurePresentation } from './presentation';
 import { cheb } from './geo';
@@ -191,7 +191,7 @@ export function tradeAdvice(game: Game): CouncilLine {
     return {
       id: 'trade',
       mood: 'worried',
-      text: `${s}, we spend ${-net} gold a turn more than we earn. In ${plural(Math.max(0, Math.floor(civ.gold / -net)), 'turn')} the treasury is empty and buildings will be sold.`,
+      text: `${s}, we spend ${-net} gold a turn more than we earn. In ${plural(Math.max(0, Math.floor(civ.gold / -net)), 'turn')} the treasury is empty and buildings will be sold.${treasuryBroke(game) ? ` ${brokeFixes(game)}` : ''}`,
       facts,
       urgency: 2,
       topic: 'bankrupt',
@@ -199,7 +199,7 @@ export function tradeAdvice(game: Game): CouncilLine {
     };
   }
   if (net < 0) {
-    return { id: 'trade', mood: 'worried', text: `${s}, our coffers are shrinking by ${-net} gold each turn. A higher tax rate would steady them.`, facts, urgency: 1, topic: 'deficit', panel: 'tax' };
+    return { id: 'trade', mood: 'worried', text: treasuryBroke(game) ? `${s}, our coffers are shrinking by ${-net} gold each turn. ${brokeFixes(game)}` : `${s}, our coffers are shrinking by ${-net} gold each turn. A higher tax rate would steady them.`, facts, urgency: 1, topic: 'deficit', panel: 'tax' };
   }
   if (civ.gold >= 300) {
     return { id: 'trade', mood: 'pleased', text: `${s}, the treasury overflows with ${civ.gold} gold. We could hurry a great work.`, facts, urgency: 0, topic: 'rich' };
@@ -408,6 +408,25 @@ export interface CouncilDebate {
 }
 
 const MARTIAL_GOVS = new Set(['anarchy', 'despotism', 'monarchy', 'communism']);
+
+/**
+ * ADVISOR-BANKRUPTS (b229): the treasury is broke when it is negative or earns nothing,
+ * and tax is already at the government's cap, so a higher tax cannot fix it.
+ */
+export function treasuryBroke(game: Game): boolean {
+  const civ = game.playerCiv;
+  const tax = 10 - (civ.scienceRate ?? 0) - (civ.luxRate ?? 0);
+  return (civ.gold < 0 || netGold(game) <= 0) && tax >= game.maxRate(civ);
+}
+
+/** NO-COINAGE-EARLY (b229): Coinage is gated by The Corporation, as in Civ II. */
+export const COINAGE_TECH_NAME = TECHS.find((t) => t.id === BUILDINGS.find((b) => b.id === 'coinage')?.requires)?.name ?? 'The Corporation';
+
+/** What a broke treasury can do instead of new upkeep: names Coinage, or the tech it needs. */
+export function brokeFixes(game: Game): string {
+  const coin = canProduce(game.playerCiv, 'coinage') ? 'set a city to Coinage' : `Coinage (needs ${COINAGE_TECH_NAME})`;
+  return `Tax is at its limit: build a Marketplace, open trade routes, disband units we cannot pay for, or ${coin}. New Libraries, Temples and Granaries only add upkeep.`;
+}
 
 function netGold(game: Game): number {
   const pid = game.config.playerCivId;

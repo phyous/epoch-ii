@@ -112,10 +112,12 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
     if (!first) return null;
     const pid2 = game.config.playerCivId;
     const homed = game.units.filter((u) => u.civId === pid2 && u.homeCityId === first.city.id && (game.getUnitType(u.typeId).popCost ?? 0) > 0);
-    const who = homed.length ? game.getUnitType(homed[0]!.typeId).name : 'Settlers';
+    // b229: "its Settler eats" / "its 2 Settlers eat" (QA: "its Settler eat 2 food").
+    const nm = homed.length ? game.getUnitType(homed[0]!.typeId).name : 'Settler';
+    const who = homed.length === 1 ? `${nm} eats` : homed.length > 1 ? `${homed.length} ${nm}s eat` : 'Settlers eat';
     const more = settlerFed.length > 1 ? ` (${plural(settlerFed.length - 1, 'more city', 'more cities')} likewise)` : '';
     return line(
-      `${first.city.name} (size ${first.city.size}) is stalled at ${signed(first.food)} food: its ${who} eat ${first.eat} food a turn. Found a city with them, or join them to a city${more}.`,
+      `${first.city.name} (size ${first.city.size}) is stalled at ${signed(first.food)} food: its ${who} ${first.eat} food a turn. Found a city with ${homed.length === 1 ? 'it' : 'them'}, or join ${homed.length === 1 ? 'it' : 'them'} to a city${more}.`,
       { tone: 'warn', link: { label: `Open ${first.city.name}`, panel: 'city', cityId: first.city.id } }
     );
   })();
