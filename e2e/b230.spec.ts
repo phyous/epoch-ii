@@ -230,3 +230,14 @@ test('b230 GOTO-ONTO-CITY: Goto aimed at one of our cities sets the Goto, it doe
   expect(r.screen).toBe('playing');
   expect(r.goto).toBe(true);
 });
+
+test('b230 FALSE-CASUALTY-WARN: a quiet turn report (T275 -> T277) does not read "Casualties: 1 unit lost" as if this turn lost a unit', async ({ page }) => {
+  await load(page, fx('b184-12-end.export.json.gz'), 275);
+  const texts: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    await endTurn(page);
+    texts.push(await page.evaluate(() => (document.querySelector('[data-testid="turn-report"]') as HTMLElement | null)?.innerText ?? ''));
+  }
+  const all = texts.join('\n');
+  expect(all).not.toMatch(/Casualties: \d+ units? lost/);
+});
