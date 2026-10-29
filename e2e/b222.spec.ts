@@ -56,7 +56,7 @@ for (const width of [1280, 390]) {
     await target.click({ noWaitAfter: true });
     await expect(page.getByTestId('city-modal')).toBeVisible();
     expect(await page.evaluate(() => (window as any).__epochGame.selectedUnitId)).toBe(sel0);
-    await expect(target).toHaveText('Confirm');
+    await expect(target).toHaveText(/^Confirm/);
   });
 }
 

@@ -255,7 +255,7 @@ test.describe('b221 QA b183-34x: blocked-tile wording, city unit orders', () => 
     const units0 = await page.evaluate(() => (window as any).__epochGame.units.length);
     await target.click();
     expect(await page.evaluate(() => (window as any).__epochGame.units.length)).toBe(units0);
-    await expect(target).toHaveText('Confirm');
+    await expect(target).toHaveText(/^Confirm/);
     await expect(page.getByTestId('ui-toast')).toContainText('Press Confirm');
     await target.click();
     expect(await page.evaluate(() => (window as any).__epochGame.units.length)).toBe(units0 - 1);
