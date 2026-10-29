@@ -200,3 +200,11 @@ test('b227 #12: the Science Advisor lists what Rocketry opens from the same sour
   const line = html.match(/Rocketry opens [^.]*\./)![0];
   for (const n of ['Shield Cruiser', 'Cruise Missile', 'Nuclear Missile', 'Flak Battery']) expect(line).toContain(n);
 });
+
+test('b227 (b226 check): the Domestic Advisor on the Government screen does not say "we are at war" (only Barbarians)', async ({ page }) => {
+  await load(page, 715);
+  await page.evaluate(() => (window as any).__epochApp.showGov());
+  const adv = page.getByTestId('gov-advice');
+  if (await adv.count()) await expect(adv).not.toContainText(/at war/i);
+  await expect(page.getByTestId('overlay')).not.toContainText(/we are at war/i);
+});
