@@ -125,7 +125,7 @@ test.describe('b219', () => {
     await expect(page.locator('[data-testid="diplo-event-modal"]:visible')).toHaveCount(0);
   });
 
-  test('STALE-TOAST-LABEL: end-of-turn news pushed as the turn opens reads "last turn"', async ({ page }) => {
+  test('STALE-TOAST-LABEL: news in this turn report reads "this turn" (b224 one rule)', async ({ page }) => {
     await tiny(page);
     await page.evaluate(() => {
       const w = window as unknown as W;
@@ -134,7 +134,7 @@ test.describe('b219', () => {
       w.__epochApp.showTurnReport([e], g.turn);
     });
     const when = page.locator('[data-testid="notif"]', { hasText: 'Caravanserai' }).locator('.notif-when').first();
-    await expect(when).toHaveText('last turn');
+    await expect(when).toHaveText('this turn');
   });
 
   test('STARVE-NOW-FED-WRONG / STARVED-AND-WARNED: the shrink line says the city is still short, and no "is starving" line beside it', async ({ page }) => {

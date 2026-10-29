@@ -200,8 +200,10 @@ test.describe('b176-9', () => {
       w.__epochApp.hideOverlay?.();
       w.__epochApp.productionPickerSelected = null;
       w.__epochApp.showProductionPicker();
+      // b224: the advised row may be preselected on open; the stray click must not change it.
+      const pre = w.__epochApp.productionPickerSelected;
       (document.querySelector('[data-testid="production-pick-list"] [data-prod]') as HTMLElement).click();
-      return w.__epochApp.productionPickerSelected;
+      return w.__epochApp.productionPickerSelected === pre ? null : w.__epochApp.productionPickerSelected;
     });
     expect(sel).toBeNull();
     // A fresh click (pressed after it opened) selects at once.

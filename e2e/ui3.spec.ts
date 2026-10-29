@@ -817,6 +817,10 @@ test.describe('ui3 production (phone 390x844)', () => {
       city.production = null;
       g.playerProductionIdleQueue = [{ cityId: city.id, finishedId: 'idle', finishedName: '' }];
       app.showProductionPicker();
+      // b224: the picker opens on the advised row's tab; go back to Wonders.
+      app.productionPickerTab = 'wonders';
+      app.productionPickerSelected = null;
+      app.showProductionPicker();
       const first = document.querySelector('[data-testid="production-pick-list"] [data-prod]') as HTMLElement | null;
       const wid = first?.dataset.prod ?? null;
       if (wid && second) {

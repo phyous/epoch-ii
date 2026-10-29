@@ -4598,7 +4598,7 @@ test.describe('Epoch II', () => {
     expect(setup.adjCan).toBe(false);
     expect(setup.adjFound).toBe(false);
     expect(setup.adjTitle).toMatch(/^Too close to .+ \(cities must be at least 2 tiles apart\)\.$/);
-    expect(setup.adjText).toMatch(/Too Close/i);
+    expect(setup.adjText).toMatch(/Found City/i);
     expect(setup.farCan).toBe(true);
     expect(setup.farTitle).toBe('Found a city here');
     await expect(page.getByTestId('btn-found')).toBeEnabled();
@@ -4724,7 +4724,7 @@ test.describe('Epoch II', () => {
       expect(d.canFound, `diag dx=${d.dx},dy=${d.dy} canFound`).toBe(false);
       expect(d.disabled, `diag dx=${d.dx},dy=${d.dy} btn disabled`).toBe(true);
       expect(d.title, `diag title`).toMatch(/Too close/i);
-      expect(d.text, `diag label`).toMatch(/Too Close/i);
+      expect(d.text, `diag label`).toMatch(/Found City/i);
     }
     for (const o of result.orthog.filter((r) => !r.skip)) {
       expect(o.canFound, `orth dx=${o.dx},dy=${o.dy}`).toBe(false);

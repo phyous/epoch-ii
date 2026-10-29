@@ -23,7 +23,7 @@ export function productionAdvice(app: App, city: City): Advice[] {
   const g = app.game;
   if (!g) return [];
   const out: Advice[] = [];
-  const pick = app.suggestProduction(city);
+  const pick = app.suggestProduction(city, true);
   const unit = pick ? UNIT_TYPES.find((u) => u.id === pick) : undefined;
   const pid = g.config.playerCivId;
   const defenders = g.units.filter((u) => {

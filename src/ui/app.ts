@@ -539,8 +539,14 @@ export function cityLossFootnotes(messages: string[]): string[] {
   return notes;
 }
 
+/** EVENTS-UNDER-YOUR-ORDERS (b224): Log lines that record an order the player gave. */
+const ORDER_LINE = / disbanded(?: in |\.)| (?:begins|will begin) | founded!$| awake\.$| on sentry duty\.$| fortif(?:y|ies|ied)\b|\bGoto\b| rehomed?\b| joins | helps build | sold\b| bought\b| producing | hurried\b|[Pp]illag| unloads?\b| lands\b| boards?\b|^Trade route:| sold in | now home(?:d)? |^Production in |switched to /;
+
+/** REPORT-POPUP-EATS-MAP-CLICKS (b224): how long a fresh report lets clicks through. */
+const REPORT_ARM_MS = 350;
+
 /** TOAST-IN-REPORT (b222): order refusals said as a toast, kept off the turn report. */
-const TRANSIENT_REFUSAL = /^(?:No moves left\b|Not available\.|Cannot work here\.|Disembark first\.|Only (?:Settlers|Engineers)\b|No pollution here\.|Cannot (?:irrigate|mine|improve|change terrain|build a fortress)\b|[A-Z][a-z]+ (?:already present|tech required|required for)\b|Build a road first\.|Already irrigated\.|Irrigation needs\b|Move into one of your cities to rehome\.)/;
+const TRANSIENT_REFUSAL = /^(?:No moves left\b|Not available\.|Cannot work here\.|Disembark first\.|Only (?:Settlers|Engineers)\b|No pollution here\.|Cannot (?:irrigate|mine|improve|change terrain|build a fortress)\b|[A-Z][a-z]+ (?:already present|tech required|required for)\b|Build a road first\.|Already irrigated\.|Irrigation needs\b|Move into one of your cities to rehome\.|This unit cannot attack\.)/;
 
 /** DISBAND-CONFIRM-TIMEOUT: how long a first Disband press stays armed. */
 const DISBAND_ARM_MS = 8000;
@@ -5630,7 +5636,7 @@ export class App {
         if (text && !fed) {
           const fixes = ['open the city and move a worker to another food tile (or rearrange tiles)'];
           if (blocked.length) fixes.push(blocked.length > 1 ? 'wait for the units to move on' : 'wait for the unit to move on', 'or use Diplomacy (a treaty) to keep foreign units off your land');
-          else fixes.push('irrigate a worked tile or build a Harbor', foodUnitName ? `rehome or disband the ${foodUnitName}` : 'or let it shrink to a size its tiles feed');
+          else fixes.push(...this.starveRemedies(c), foodUnitName ? `rehome or disband the ${foodUnitName}` : 'or let it shrink to a size its tiles feed');
           sub = `Fix: ${fixes.join(', ')}.`;
         }
         if (text) out.push(sub ? { text, x: c.x, y: c.y, cityId: c.id, sub } : { text, x: c.x, y: c.y, cityId: c.id });
@@ -6067,7 +6073,9 @@ export class App {
     const picks: { text: string; kind: string; x?: number; y?: number; cityId?: number; sub?: string; work?: boolean; prev?: number }[] = [];
     // TURN-CARD-LAG (b221): a line the Log files under an earlier turn (the player's own orders
     // before End Turn) is shown under that turn's heading, as in the Log.
-    const prevOf = (e: GameLogEntry) => (typeof e.turn === 'number' && e.turn < turn ? e.turn : undefined);
+    // EVENTS-UNDER-YOUR-ORDERS (b224): only the player's own orders go under that heading;
+    // events of the same turn (pollution, a refused attack) read as plain lines.
+    const prevOf = (e: GameLogEntry) => (typeof e.turn === 'number' && e.turn < turn && ORDER_LINE.test(String(e.text ?? '')) ? e.turn : undefined);
     const seen = new Set<string>();
     // TERRAIN-WORK-REPORT: the player's finished terrain jobs (one log line each).
     const work: { text: string; kind: string; x?: number; y?: number }[] = [];
@@ -6083,6 +6091,9 @@ export class App {
       // TOAST-IN-REPORT (b222): a refused order ("No moves left.") was a toast for that moment,
       // not news for the next turn's card.
       if (TRANSIENT_REFUSAL.test(text)) continue;
+      // FOREIGN-EVENT-IN-REPORT (b224): a rival city's internal news (growth, upkeep disbands)
+      // that an embassy shows stays in the Log; the turn report is our own news.
+      if (e.tag !== 'world' && Array.isArray(e.civIds) && e.civIds.length && !e.civIds.includes(g.config.playerCivId) && (e.kind === 'city' || GameClass.CITY_LOG.test(text)) && !/\(size \d+ → \d+\)/.test(text)) continue;
       if (e.tag === 'work') {
         const wAt = logTarget(g, e);
         const key = `${text}@${wAt?.x ?? ''},${wAt?.y ?? ''}`;
@@ -6312,8 +6323,8 @@ export class App {
           x: p.x,
           y: p.y,
           cityId: p.cityId ?? cityAt?.id,
-          // Standing warnings are about now; logged events happened at the end of last turn.
-          newsTurn: p.kind === 'warn' ? undefined : turn - 1,
+          // TOAST-CHIP-AGE-LABELS (b224): one rule: a chip is aged by the report it came in,
+          // so every chip of this turn's report reads 'this turn' (warning or event alike).
         });
       }
     }
@@ -6354,6 +6365,7 @@ export class App {
       el.classList.add('turn-report--quiet');
       this.root.querySelector('.mo-ribbon')?.remove();
       el.classList.remove('hidden');
+      this.armReportClicks(el);
       this.armTurnReportFade(3500);
       return;
     }
@@ -6401,8 +6413,39 @@ export class App {
     // the report's title.
     this.root.querySelector('.mo-ribbon')?.remove();
     el.classList.remove('hidden');
+    this.armReportClicks(el);
     // Auto-fade after a while so it never parks over the map forever.
     this.armTurnReportFade(14000);
+  }
+
+  /**
+   * REPORT-POPUP-EATS-MAP-CLICKS (b224): the card fades in at turn start right where the
+   * player is often already clicking the map; for its first moments (while it is still fading
+   * in, so not yet really seen) a click passes through to the map instead of landing on
+   * 'Open the full log' or a line.
+   */
+  private reportArmTimer: number | null = null;
+  /** The mouse's last spot: while arming the card takes no hover, so :hover can stay stale after. */
+  private lastPtr: { x: number; y: number } | null = null;
+  private lastPtrBound = false;
+  private pointerOverReport(): boolean {
+    const p = this.lastPtr;
+    const el = this.root.querySelector('[data-testid="turn-report"]:not(.hidden)') as HTMLElement | null;
+    if (!p || !el) return false;
+    const r = el.getBoundingClientRect();
+    return p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+  }
+  private armReportClicks(el: HTMLElement): void {
+    if (!this.lastPtrBound) {
+      this.lastPtrBound = true;
+      document.addEventListener('pointermove', (e) => { this.lastPtr = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : null; }, { passive: true, capture: true });
+    }
+    el.classList.add('turn-report--arming');
+    if (this.reportArmTimer !== null) window.clearTimeout(this.reportArmTimer);
+    this.reportArmTimer = window.setTimeout(() => {
+      this.reportArmTimer = null;
+      el.classList.remove('turn-report--arming');
+    }, REPORT_ARM_MS);
   }
 
   /**
@@ -6441,7 +6484,7 @@ export class App {
         left = ms;
       } else if (!readable) {
         readable = true;
-      } else if (this.root.querySelector('[data-testid="turn-report"]:hover')) {
+      } else if (this.root.querySelector('[data-testid="turn-report"]:hover') || this.pointerOverReport()) {
         // TURNREPORT-X-CLICKTHROUGH: never fade out from under the mouse (it may be on the X);
         // after it leaves, a short grace before the fade.
         left = Math.max(left, 1500);
@@ -7948,7 +7991,7 @@ export class App {
         const noMoves = u.movesLeft <= 0;
         const canFound = g.canFoundCity(u) && !noMoves;
         const tooClose = !cityHere && g.tooCloseToCity(u.x, u.y);
-        const foundLabel = canFound ? 'Found City' : tooClose ? 'Too Close' : cityHere ? 'Tile Occupied' : noMoves && g.canFoundCity(u) ? 'Found City' : 'Cannot Found';
+        const foundLabel = canFound ? 'Found City' : cityHere ? 'Tile Occupied' : tooClose ? 'Found City' : noMoves && g.canFoundCity(u) ? 'Found City' : 'Cannot Found';
         const foundTitle = canFound
           ? 'Found a city here'
           : noMoves && g.canFoundCity(u)
@@ -9373,6 +9416,13 @@ export class App {
   }
 
   updateHUD(): void {
+    // PROD-PROMPT-NO-ADVICE (b224): a "needs production" chip leaves once the city builds.
+    try {
+      const g0 = this.game;
+      if (g0 && this.notifs) for (const n of this.notifs.items.filter((o) => o.id.startsWith('needprod-'))) if (g0.cities.find((c) => c.id === n.cityId)?.production) this.notifs.dismiss(n.id);
+    } catch {
+      /* belt */
+    }
     {
       const ab = this.game?.lastAutoBoard;
       if (ab && this.game) {
@@ -10888,7 +10938,9 @@ export class App {
                       return prodRow(id, u.name, u.cost, icon, blurb, sup ? ' prod-unsupported' : '', sup ? (/ 0 shields a turn left /.test(sup) ? '⚠ Leaves 0 shields' : "⚠ Can't support") : '', false, sup);
                     })
                     .join('');
-                  const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+                  const bldOnly0 = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+                  // IDLE-COINAGE (b224): an idle city sees Coinage first, not buried at the bottom.
+                  const bldOnly = !city.production && bldOnly0.includes('coinage') ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
                   const wonderOnly = buildings.filter((id) => {
                     const b = BUILDINGS.find((x) => x.id === id);
                     return b?.wonder && !worldWonders.has(id);
@@ -11420,6 +11472,7 @@ export class App {
                 return;
               }
               const before = city.shields;
+              this.keepAutoProd(city, prodId);
               g.setProduction(city.id, prodId);
               this.cityCatalogPref = false;
               const lost = Math.max(0, before - city.shields);
@@ -11430,6 +11483,7 @@ export class App {
             });
             return;
           }
+          this.keepAutoProd(city, prodId);
           g.setProduction(city.id, prodId);
           this.cityCatalogPref = false;
           // PROD-IDLE-STATUS-STALE: replace sticky idle status when changing production
@@ -11650,6 +11704,18 @@ export class App {
 
   /** Open the tech screen's Rates panel once (the research chip was tapped). */
   techRatesOnce = false;
+
+  /** F6-SCIENCE-ADVICE (b224): the Science Advisor's lines, as Advisors > Overview shows them. */
+  techAdviceHtml(): string {
+    const g = this.game;
+    if (!g) return '';
+    let lines: AdvisorLine[] = [];
+    try { lines = buildAdvisorReports(g).find((r) => r.id === 'science')?.lines ?? []; } catch { return ''; }
+    if (!lines.length) return '';
+    return `<details class="tech-advice" data-testid="tech-advice"${window.innerWidth < 600 || window.innerHeight < 500 ? '' : ' open'}><summary>Science Advisor</summary><ul>${lines
+      .map((l) => `<li class="tech-advice-line${l.tone ? ` tone-${l.tone}` : ''}" data-testid="tech-advice-line">${escAttr(l.text)}</li>`)
+      .join('')}</ul></details>`;
+  }
 
   showTech(): void {
     const g = this.game!;
@@ -11916,6 +11982,7 @@ export class App {
       <div class="modal tech-modal tech-tree-modal" data-testid="tech-modal">
         ${this.modalTitlebar('Research', `<span data-testid="tech-known-count">Known ${civ.techs.length}/${TECHS.length}</span>`)}
         <div class="modal-body tech-body">
+          ${this.techAdviceHtml()}
           <details class="tech-settings" data-testid="tech-settings"${compact && !this.techSettingsOpen && !ratesOnce ? '' : ' open'}>
           <summary class="tech-settings-sum" data-testid="tech-settings-toggle">
             <span data-testid="tech-sum-current">${sumCurrent(beakers)}</span>
@@ -13812,6 +13879,7 @@ export class App {
     // TECH-GATE + coastal gate: owning player civ techs only; sea needs coast
     if (!allowed || !canProduce(g.playerCiv, prodId) || !g.cityCanProduce(city, prodId)) return;
     sfxUiConfirm();
+    this.keepAutoProd(city, prodId);
     g.setProduction(city.id, prodId);
     // PROD-IDLE-STATUS-STALE: clear sticky idle line from completeProduction / hurry
     const prodName =
@@ -14032,6 +14100,18 @@ export class App {
    * that never chose one follows Options → Ask for production: Always = Ask, else the
    * advisor picks. What this returns is what happens (the city screen shows it).
    */
+  /**
+   * BUILD-SWITCH-FLIPS-WHEN-DONE (b224): the player switching the build keeps the When done
+   * they were looking at — a default Repeat no longer turns into Ask because the new build is
+   * Engineers (SETTLER-DEFAULT-REPEAT applies to a city never set, not to a switch).
+   */
+  keepAutoProd(city: import('../game/types').City, nextId?: string): void {
+    const c = city as { autoProd?: string };
+    // SETTLER-DEFAULT-REPEAT (b194) stands: a switch to Engineers or Settlers keeps its Ask default.
+    if (nextId && (UNIT_TYPES.find((u) => u.id === nextId)?.popCost ?? 0) > 0) return;
+    if (c.autoProd !== 'repeat' && c.autoProd !== 'advisor' && c.autoProd !== 'ask') c.autoProd = this.cityAutoProd(city);
+  }
+
   cityAutoProd(city: import('../game/types').City, unitId?: string | null): 'ask' | 'repeat' | 'advisor' {
     const v = (city as { autoProd?: string }).autoProd;
     if (v === 'repeat' || v === 'advisor' || v === 'ask') return v;
@@ -14048,6 +14128,31 @@ export class App {
     return set === 'always' ? 'ask' : 'advisor';
   }
 
+  /**
+   * NO-LAYOUT-FEEDS-IT (b224): when no arrangement of the city's own tiles feeds it (checked:
+   * Auto-assign's layout is the best one), name the remedies that apply to this city — polluted
+   * tiles to clean, worked land to irrigate, a Harbor when it has ocean tiles — instead of a
+   * generic list. Specialists still eat 2 food each, so they are not a food fix.
+   */
+  starveRemedies(c: import('../game/types').City): string[] {
+    const g = this.game!;
+    const civ = g.civs[c.civId];
+    const offs: { dx: number; dy: number }[] = [];
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if ((dx || dy) && !(Math.abs(dx) === 2 && Math.abs(dy) === 2)) offs.push({ dx, dy });
+    const at = (o: { dx: number; dy: number }) => g.map.tiles[c.y + o.dy]?.[wrapX(g.map, c.x + o.dx)];
+    const worked = new Set(c.worked.map((o) => `${o.dx},${o.dy}`));
+    const polluted = offs.filter((o) => at(o)?.pollution).length;
+    const IRRIGABLE = new Set(['grassland', 'plains', 'desert', 'hills', 'tundra']);
+    const dry = c.worked.filter((o) => { const t = at(o); return t && IRRIGABLE.has(String(t.terrain)) && !t.improvement && !t.pollution; }).length;
+    const ocean = offs.some((o) => /ocean|coast|sea/.test(String(at(o)?.terrain ?? '')));
+    const out: string[] = [];
+    if (polluted) out.push(`clean ${polluted === 1 ? 'the polluted tile' : `its ${polluted} polluted tiles`} (Engineers or Settlers, p)`);
+    if (dry) out.push(`irrigate ${dry === 1 ? 'a worked tile' : `${dry} worked tiles`} with no irrigation`);
+    if (ocean && !(c.buildings ?? []).includes('harbor') && civ && canProduce(civ, 'harbor')) out.push('build a Harbor (+1 food on each ocean tile)');
+    if (!out.length) out.push(worked.size ? 'transform or irrigate its land (Engineers)' : 'irrigate its land');
+    return out;
+  }
+
   /** The Options → Ask for production value the player actually chose, or null if never set. */
   storedProdAsk(): 'always' | 'smart' | 'never' | null {
     try {
@@ -14062,7 +14167,7 @@ export class App {
    * Advisor pick for an idle city: a defender if the city is empty, early settlers,
    * then the civic building that helps most at this size. Null when nothing fits.
    */
-  suggestProduction(city: import('../game/types').City): string | null {
+  suggestProduction(city: import('../game/types').City, fallback = false): string | null {
     const g = this.game!;
     const civ = g.playerCiv;
     const ok = (id: string) => {
@@ -14111,6 +14216,13 @@ export class App {
     if (defenders < 2) {
       const d = bestDefender();
       if (d) return d;
+    }
+    // PROD-PROMPT-NO-ADVICE (b224, Pompeii after Walls): the advisers always name something
+    // in the picker: a small city with a garrison still gets the first useful building.
+    if (fallback) {
+      const order = coastal ? ['harbor', 'granary', 'library', 'temple', 'marketplace', 'courthouse', 'aqueduct'] : ['granary', 'library', 'temple', 'marketplace', 'courthouse', 'aqueduct'];
+      for (const id of order) if (ok(id)) return id;
+      if (ok('coinage')) return 'coinage';
     }
     return null;
   }
@@ -14266,7 +14378,9 @@ export class App {
         return blds.filter((id) => BUILDINGS.find((b) => b.id === id)?.wonder);
       })
     );
-    const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+    const bldOnly0 = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
+    // IDLE-COINAGE (b224): an idle city sees Coinage first, not buried at the bottom.
+    const bldOnly = !city.production && bldOnly0.includes('coinage') ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
     const wonderOnly = buildings.filter((id) => {
       const b = BUILDINGS.find((x) => x.id === id);
       return b?.wonder && !worldWonders.has(id);
@@ -14307,7 +14421,7 @@ export class App {
       ? `${this.productionPickerLead} What shall we build next?`
       : this.productionPickerFinishedName
       ? `${city.name} finished ${this.productionPickerFinishedName}. What shall we build next?`
-      : `Sire, ${city.name} is idle. What shall we produce?`;
+      : `Sire, ${city.name} is idle. What shall we produce?${canProduce(g.playerCiv, 'coinage') ? ' (Coinage turns its shields into gold until you choose.)' : ''}`;
 
     const row = (id: string, name: string, cost: number, blurb: string) => {
       const selected = id === this.productionPickerSelected ? ' selected' : '';
@@ -14346,11 +14460,20 @@ export class App {
     let rows = '';
     // PROD-LIST-NO-HIGHLIGHT: a chosen item always sits on the tab shown, so Begin
     // Production never acts on a row the player cannot see.
-    const sel = this.productionPickerSelected;
     const opening = (() => {
       const ov = this.root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
       return !ov || ov.classList.contains('hidden') || !ov.querySelector('[data-testid="production-picker"]');
     })();
+    // PROD-PROMPT-NO-ADVICE (b224): an idle city's picker opens on the advised row, selected.
+    if (!this.productionPickerSelected && opening && !city.production) {
+      try {
+        const a = gamePref('instantAdvice') ? productionAdvice(this, city)[0] : undefined;
+        if (a && allIds.includes(a.id)) this.productionPickerSelected = a.id;
+      } catch {
+        /* no advice */
+      }
+    }
+    const sel = this.productionPickerSelected;
     if (sel && opening) {
       const selTab = units.includes(sel) ? 'units' : wonderOnly.includes(sel) ? 'wonders' : 'buildings';
       if (selTab !== this.productionPickerTab) this.productionPickerTab = selTab;

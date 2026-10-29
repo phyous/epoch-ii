@@ -869,6 +869,10 @@
   overflow: hidden;
 }
 .hud2 .turn-report.hidden { display: none; }
+/* REPORT-POPUP-EATS-MAP-CLICKS (b224): while it fades in, clicks reach the map under it. */
+.hud2 .turn-report.turn-report--arming, .hud2 .turn-report.turn-report--arming * { pointer-events: none; }
+/* …but its header and X stay live: a press on the X never falls through (TURNREPORT-X-CLICKTHROUGH). */
+.hud2 .turn-report.turn-report--arming .turn-report-head, .hud2 .turn-report.turn-report--arming .turn-report-head * { pointer-events: auto; }
 /* GOTO-CANCEL-X-IGNORED: the Goto / attack / target banner and the turn report share the top
    centre (phone: the same corner), and the report (z 38) sat over the banner (z 28) — its X
    took the press meant for the banner's Cancel, so the route stayed armed. While a banner is
@@ -1562,3 +1566,8 @@
 
 /* TURN-CARD-LAG (b221): a turn heading inside the report list. */
 .turn-report-sec { font-size: var(--fs-micro); letter-spacing: 0.04em; text-transform: uppercase; padding: 4px 8px 2px; list-style: none; }
+/* F6-SCIENCE-ADVICE (b224): the advisor's lines on the Research screen. */
+.tech-advice { margin: 0 0 6px; padding: 4px 8px; font-size: var(--fs-caption); border: var(--hairline-oak, 1px solid rgba(0,0,0,.2)); border-radius: 4px; }
+.tech-advice summary { cursor: pointer; font-weight: 700; }
+.tech-advice ul { margin: 4px 0 0; padding-left: 16px; }
+.tech-advice .tone-warn { color: var(--ochre-400, #c90); }

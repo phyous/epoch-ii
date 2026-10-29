@@ -2843,7 +2843,8 @@ export class Game {
     const name = UNIT_TYPES.find((t) => t.id === unit.typeId)!.name;
     // SETTLER-GOTO-TOO-CLOSE (b178): warn when the order is given, not only on arrival.
     let tooClose = '';
-    if (ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy) && !this.settlerJobTile(gx, gy)) {
+    // GOTO-FOUNDCITY-WORDING (b224): a move order is not a founding order: no city-spacing rule.
+    if (false && ut0.settler && unit.civId === this.config.playerCivId && !this.cityAt(gx, gy) && this.tooCloseToCity(gx, gy) && !this.settlerJobTile(gx, gy)) {
       tooClose = ` ${this.tooCloseReason(gx, gy)}`;
       this.statusMessage = `${name}: ${this.tooCloseReason(gx, gy)}`;
     }
@@ -3003,7 +3004,8 @@ export class Game {
       // SETTLER-ARRIVED-TOO-CLOSE (b178): a Settler that reaches a tile it cannot found on
       // (a city within 1 tile) says why, instead of a bare "arrived".
       let why = '';
-      if (ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y) && !this.settlerJobTile(unit.x, unit.y)) {
+      // GOTO-FOUNDCITY-WORDING (b224): arriving is not founding; the Found City button says why.
+      if (false && ut.settler && unit.civId === this.config.playerCivId && this.units.includes(unit) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y) && !this.settlerJobTile(unit.x, unit.y)) {
         why = ` ${this.tooCloseReason(unit.x, unit.y)}`;
       }
       // GOTO-ARRIVED-SHORT / GOTO-ARRIVAL-NO-CITY (b200): "arrived" only on the goal tile, and
@@ -4860,7 +4862,11 @@ export class Game {
   }
 
   foundCity(unit: Unit): boolean {
-    if (!this.canFoundCity(unit)) return false;
+    if (!this.canFoundCity(unit)) {
+      // GOTO-FOUNDCITY-WORDING (b224): the spacing rule is said when a Settler tries to found.
+      if (Number(unit.civId) === Number(this.config.playerCivId) && !this.cityAt(unit.x, unit.y) && this.tooCloseToCity(unit.x, unit.y)) this.statusMessage = this.tooCloseReason(unit.x, unit.y);
+      return false;
+    }
     // FOUND-CITY-MID-CLEAN (b223): as in Civ II, Build City needs movement points left — a
     // Settlers/Engineers that has spent its turn (moving, or starting a job) founds next turn.
     if (unit.civId === this.config.playerCivId && !(Number(unit.movesLeft) > 0)) {
@@ -4885,6 +4891,9 @@ export class Game {
       this.selectedUnitId = null;
       this.selectedCityId = city.id;
     }
+    // NEW-CITY-DEFAULT-UNSUPPORTABLE (b224): a new city that could not keep a Warrior (0
+    // shields to spare, as Mediolanum) starts on something it can hold instead.
+    if (Number(civId) === Number(this.config.playerCivId)) this.pickSupportableStart(city);
     this.log(`${city.name} founded!`, 'city', city);
     if (this.cities.filter((c) => c.civId === civId).length === 1 && civId === this.config.playerCivId) {
       this.addMilestone('city', `${city.name} founded, the first city of the ${CIVS[civId]?.name ?? ''}`, [civId]);
@@ -4892,6 +4901,21 @@ export class Game {
     if (civId === this.config.playerCivId) sfxCityFounded();
     this.refreshVision();
     return true;
+  }
+
+  /** NEW-CITY-DEFAULT-UNSUPPORTABLE (b224): the first build, one the city can support. */
+  pickSupportableStart(city: City): void {
+    const civ = this.civs[city.civId];
+    if (!civ || !city.production || !UNIT_TYPES.some((u) => u.id === city.production)) return;
+    let warn = '';
+    try { warn = this.unitSupportWarning(city, city.production); } catch { return; }
+    if (!warn) return;
+    const ok = (id: string) => canProduce(civ, id) && this.cityCanProduce(city, id);
+    const prefer = ['temple', 'granary', 'library', 'marketplace', 'harbor', 'barracks'];
+    const pick = prefer.find(ok)
+      ?? BUILDINGS.filter((b) => !b.wonder && !(b as { coinage?: boolean }).coinage && ok(b.id)).sort((a, b) => a.cost - b.cost)[0]?.id
+      ?? (ok('coinage') ? 'coinage' : undefined);
+    if (pick) city.production = pick;
   }
 
   fortifyUnit(unit: Unit): void {
