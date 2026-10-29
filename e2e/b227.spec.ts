@@ -27,11 +27,11 @@ test("b227 #1: the city screen's Units-present Confirm counts down, and a second
   });
   const b = page.locator(`[data-testid="present-disband"][data-unit-id="${id}"]`);
   await b.click();
-  await expect(b).toHaveText(/^Confirm \(8s\)$/);
+  await expect(b).toHaveText(/^Confirm \(12s\)$/);
   await page.waitForTimeout(2_200);
-  await expect(b).toHaveText(/^Confirm \([56]s\)$/);
-  // The pointer rests on Confirm past the 8 s window (QA's screenshots between clicks).
-  await page.waitForTimeout(7_000);
+  await expect(b).toHaveText(/^Confirm \((9|10)s\)$/);
+  // The pointer rests on Confirm past the 12 s window (QA's screenshots between clicks).
+  await page.waitForTimeout(11_000);
   await expect(b).toHaveText('Confirm?');
   expect(await alive(page, id)).toBe(true);
   await b.click();

@@ -67,6 +67,7 @@ export function cityNavHtml(app: App, city: City): string {
 let presentDisbandArmed: number | null = null;
 /** b227 #1: when the armed Confirm lapses (performance.now()), so its countdown can tick. */
 let presentArmUntil = 0;
+const PRESENT_ARM_MS = 12_000;
 /** b227 #1: 'Confirm (Ns)' counting down, 'Confirm?' once past the window (kept while hovered). */
 function presentArmLabel(): string {
   const left = Math.ceil((presentArmUntil - performance.now()) / 1000);
@@ -251,7 +252,8 @@ export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void
           el.classList.add('danger', 'on');
           el.title = 'Click again to disband';
           el.setAttribute('aria-label', 'Confirm disband');
-          presentArmUntil = performance.now() + 8000;
+          // DISBAND-WINDOW-12S (b228): 8 s lapsed twice for QA between the two clicks; 12 s.
+          presentArmUntil = performance.now() + PRESENT_ARM_MS;
           el.textContent = presentArmLabel();
           const id = u.id;
           // b227 #1: the label counts down (it used to read a static 'Confirm' while the toast
@@ -272,7 +274,7 @@ export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void
             b.innerHTML = glyph('disband');
           }, 250);
           sfxUiClick();
-          app.showToast(`Press Confirm within 8 s to disband ${name}.`);
+          app.showToast(`Press Confirm within ${PRESENT_ARM_MS / 1000} s to disband ${name}.`);
           return;
         }
         presentDisbandArmed = null;
