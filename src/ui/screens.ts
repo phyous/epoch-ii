@@ -546,6 +546,8 @@ export function suggestedSaveName(app: App): string {
 }
 /** SAVE-STORAGE-FULL: the last failed save's message, shown under the name field. */
 let saveErrorLive: string | null = null;
+/** SAVE-NO-TOAST-2 (b230): the last save's confirmation stays in the dialog (a toast alone was missed). */
+let saveDoneLive: string | null = null;
 /** LOAD-FAIL-SILENT: why the last Load did not open the save, shown at the top of the list. */
 let loadErrorLive: string | null = null;
 /** LOAD-ERROR-OFFSCREEN: the save the last Load failed on (its row carries the message). */
@@ -563,6 +565,7 @@ export function clearSaveNameDraft(): void {
   saveNameLive = null;
   saveNameEdited = false;
   saveErrorLive = null;
+  saveDoneLive = null;
 }
 
 /** "26 KB" / "1.2 MB" for storage cost units (≈ chars; see save.ts strCost). */
@@ -715,6 +718,7 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
       return;
     }
     saveErrorLive = null;
+    saveDoneLive = `Saved “${typed.trim() || defaultSaveName(app)}” (turn ${app.game?.turn ?? ''})`;
     // After a save the next default name is the seed; clear the live draft so a rebuild
     // does not keep the just-saved string as the only seed when the field is not focused.
     // SAVE-NAME-RESETS: the field keeps the name just used (the next save offers it again).
@@ -902,7 +906,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
               <button type="button" class="btn btn--primary" data-testid="save-named-btn">${glyph('save')}Save</button>
             </div>
           </form>
-          ${saveErrorLive ? `<p class="sv-error" role="alert" data-testid="save-error">${esc(saveErrorLive)}</p>` : ''}`
+          ${saveErrorLive ? `<p class="sv-error" role="alert" data-testid="save-error">${esc(saveErrorLive)}</p>` : saveDoneLive ? `<p class="sv-done muted" role="status" data-testid="save-done">${glyph('save')}${esc(saveDoneLive)}</p>` : ''}`
             : ''
         }
         ${loadErrorLive && !(loadErrorKey && saves.has(loadErrorKey)) ? `<p class="sv-error sv-load-error" role="alert" data-testid="load-error">${esc(loadErrorLive)}</p>` : ''}
@@ -1020,6 +1024,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
       if (r.ok) sfxUiConfirm();
       app.showToast(r.ok ? `Saved to ${slotTitle(key, saves.get(key))}${evictedNote(r.evicted)}` : saveToastText(r.error || 'Save failed'), r.ok ? (r.evicted?.length ? 5000 : 3500) : 4000, { danger: !r.ok, hold: r.ok });
       saveErrorLive = r.ok ? null : r.error || 'Save failed';
+      saveDoneLive = r.ok ? `Saved to ${slotTitle(key, saves.get(key))} (turn ${g!.turn})` : null;
       showSaves(app, opts);
     })
   );

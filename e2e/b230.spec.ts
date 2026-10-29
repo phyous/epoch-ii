@@ -64,3 +64,14 @@ test('b230 TRADE-NO-ADVICE: broke at max tax, the Trade advisor gives the fix an
   const pick = await page.evaluate(() => { const a = (window as any).__epochApp; return a.suggestProduction(a.game.cities.find((c: any) => c.name === 'Uruk'), true); });
   expect(['library', 'temple', 'granary']).not.toContain(pick);
 });
+
+test('b230 SAVE-NO-TOAST: a named save is still confirmed in the Save dialog after the toast has gone', async ({ page }) => {
+  await load(page, B184_7(), 195);
+  await page.locator('#game').focus().catch(() => {});
+  await page.keyboard.press('Control+s');
+  await page.getByTestId('save-name-input').fill('b230 probe');
+  await page.getByTestId('save-named-btn').click();
+  await page.waitForTimeout(4500);
+  await expect(page.getByTestId('ui-toast')).toBeHidden();
+  await expect(page.getByTestId('save-done')).toContainText('Saved “b230 probe” (turn 195)');
+});
