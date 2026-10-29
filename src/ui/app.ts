@@ -14449,7 +14449,7 @@ export class App {
       this.repeatStopSaid = new Map();
     }
     for (const c of g.cities) if (c.production) this.repeatStopSaid.delete(c.id);
-    const done: { city: import('../game/types').City; name: string; lead?: string }[] = [];
+    const done: { city: import('../game/types').City; name: string; lead?: string; again?: boolean }[] = [];
     for (const city of idle) {
       const entry = queue.find((e) => e.cityId === city.id);
       const flag = this.cityAutoProd(city, entry?.finishedId ?? null);
@@ -14490,7 +14490,7 @@ export class App {
       if (city.production !== pick) continue;
       const name = UNIT_TYPES.find((u) => u.id === pick)?.name ?? BUILDINGS.find((b) => b.id === pick)?.name ?? pick;
       g.statusMessage = `${city.name} producing ${name}.`;
-      done.push({ city, name, lead: entry?.lead });
+      done.push({ city, name, lead: entry?.lead, again: pick === entry?.finishedId });
     }
     if (done.length) {
       this.showProdToasts(done);
@@ -14501,9 +14501,12 @@ export class App {
     return done.length;
   }
 
-  showProdToasts(items: { city: import('../game/types').City; name: string; lead?: string }[]): void {
+  showProdToasts(items: { city: import('../game/types').City; name: string; lead?: string; again?: boolean }[]): void {
     // Auto-chosen builds are world events: they join the notification stack (task 25).
     for (const it of items.slice().reverse()) {
+      // REPEAT-BUILDS-DUPLICATE (b229 #2): Repeat building the unit just finished said
+      // "Babylon builds Warrior" beside "Babylon built Warrior."; the built line tells it.
+      if (it.again && !it.lead) continue;
       this.notifs?.push({
         id: `prod-${it.city.id}-${this.game?.turn ?? 0}`,
         kind: 'shield',

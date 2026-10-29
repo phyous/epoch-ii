@@ -58,3 +58,15 @@ test('b229 #1: a chip pushed again a turn later keeps its first-seen turn (not "
   await page.evaluate(() => { const a = (window as any).__epochApp; a.hideTurnReport?.(true); a.notifs.push({ id: `zz-b${a.game.turn}`, kind: 'shield', text: 'Babylon builds Warrior' }); });
   await expect(page.locator('[data-testid="notif"]', { hasText: 'Babylon builds Warrior' }).locator('.notif-when')).toHaveText('last turn');
 });
+
+test('b229 #2: Repeat building the unit just finished adds no "builds Warrior" chip beside "built Warrior"', async ({ page }) => {
+  await load(page);
+  const chips: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    await endTurn(page);
+    await page.evaluate(() => (window as any).__epochApp.hideTurnReport?.(true));
+    chips.push(...await page.evaluate(() => [...document.querySelectorAll('[data-testid="notif"] .notif-text')].map((e) => e.textContent ?? '')));
+  }
+  expect(chips.some((t) => /^Sumer built Warrior/.test(t))).toBe(true);
+  expect(chips.filter((t) => /builds Warrior$/.test(t))).toEqual([]);
+});
