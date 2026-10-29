@@ -5930,7 +5930,13 @@ export class App {
       this.onEndTurnPressed(null, 'menu');
       return;
     }
-    if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return;
+    if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) {
+      // FIRST-CLICK-IGNORED (b230): a window held behind the menu made End Turn Now a silent
+      // no-op; say why so the press is not lost without a word.
+      this.releaseMenuDeferred();
+      this.showToast('Finish the open window first, then End Turn.', 2500);
+      return;
+    }
     this.clearGotoPreview();
     // An idle city not put off is asked before any automatic choice (as the disc does).
     if (!this.maybeShowProductionPicker(true, true)) this.autoChooseProduction();
@@ -13449,7 +13455,9 @@ export class App {
     const g = this.game!;
     // ADVISORS-LAST-TAB (b176-6): the Advisors button reopens the tab last viewed, not Overview.
     if (tab) this.advisorTab = tab;
-    if (this.maybeShowSciencePicker()) return;
+    // FIRST-CLICK-IGNORED (b230): a pending research choice used to swallow the Advisors
+    // click (the picker opened instead, so the first press seemed ignored). Advisors open;
+    // the research choice is still asked by End Turn and the disc.
     // PROD-MODAL-CLOSE-BLOCKED-DISORDER: do not re-trap idle cities here —
     // player may have deferred production to fix civil disorder via Advisors.
     if (this.screen !== 'advisors') sfxUiOpenModal();
