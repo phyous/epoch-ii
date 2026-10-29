@@ -169,3 +169,65 @@ test('b229 #10: the Disband Confirm countdown holds while the pointer rests on i
   await page.waitForTimeout(4000);
   expect(await secs()).toBeGreaterThanOrEqual(s0 - 1);
 });
+
+const B184_5 = () => fx('b184-5-end.export.json.gz');
+const goBroke = (page: Page) => page.evaluate(() => {
+  const g = (window as any).__epochGame; const c = g.playerCiv;
+  c.luxRate = 0; c.scienceRate = 10 - g.maxRate(c); c.gold = 5;
+  for (const city of g.cities) if (city.civId === c.id) city.buildings = (city.buildings as string[]).filter((b) => b !== 'marketplace').concat(['temple', 'granary', 'library'].filter((b) => !city.buildings.includes(b)));
+});
+
+test('b229 ADVISOR-BANKRUPTS: broke at max tax, the advisers name no upkeep building (Marketplace or a unit instead) and say how to fix it', async ({ page }) => {
+  await load(page, B184_5(), 165);
+  await goBroke(page);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game; const c = g.playerCiv;
+    const warn = a.foresightWarnings().map((w: any) => w.text).join(' | ');
+    for (const city of g.cities) if (city.civId === c.id) city.buildings = (city.buildings as string[]).filter((b) => !['temple', 'granary', 'library'].includes(b));
+    c.gold = -1;
+    const picks = g.cities.filter((x: any) => x.civId === c.id).map((x: any) => a.suggestProduction(x, true));
+    return { picks, warn };
+  });
+  for (const p of r.picks) expect(['library', 'temple', 'granary', 'aqueduct', 'courthouse', 'harbor']).not.toContain(p);
+  expect(r.picks).toContain('marketplace');
+  expect(r.warn).toMatch(/Marketplace, open trade routes, disband units/);
+});
+
+test('b229 NO-COINAGE-EARLY: the broke warning names Coinage and the tech it needs (The Corporation)', async ({ page }) => {
+  await load(page, B184_5(), 165);
+  await goBroke(page);
+  const warn = await page.evaluate(() => (window as any).__epochApp.foresightWarnings().map((w: any) => w.text).join(' | '));
+  expect(warn).toContain('Coinage (needs The Corporation)');
+});
+
+test('b229 TRIBUTE-REPEATS: tribute paid in a dialog last turn is not repeated in this turn report', async ({ page }) => {
+  await load(page, B184_5(), 165);
+  const items = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const e = { turn: g.turn - 1, text: 'The Babylonians pay 20 gold in tribute to the Carthaginians.', kind: 'diplomacy', civIds: [20, g.config.playerCivId] };
+    const b = { turn: g.turn, text: 'Babylon grew to size 9.', kind: 'city', civIds: [g.config.playerCivId] };
+    a.showTurnReport([e, b], g.turn);
+    return Array.from(document.querySelectorAll('[data-testid="turn-report"] .turn-report-text')).map((x) => x.textContent);
+  });
+  expect(items.join('|')).toContain('grew to size 9');
+  expect(items.join('|')).not.toContain('tribute');
+});
+
+test('b229 CHOOSE-PROD-STALE: a "Choose production" disc whose prompt was already answered does not select a unit or scroll', async ({ page }) => {
+  await load(page, B184_5(), 165);
+  const before = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const city = g.cities.find((x: any) => x.civId === g.config.playerCivId);
+    const keep = city.production; city.production = null; a.prodDeferredTurn?.clear?.();
+    a.syncEndTurnToast();
+    const st = (document.querySelector('[data-testid="btn-endturn"]') as HTMLElement).dataset.state;
+    city.production = keep || 'warriors';
+    g.selectedUnitId = null;
+    return { st, cam: [g.cameraX, g.cameraY] };
+  });
+  expect(before.st).toBe('production');
+  await page.getByTestId('btn-endturn').click();
+  const after = await page.evaluate(() => { const g = (window as any).__epochGame; return { sel: g.selectedUnitId ?? null, cam: [g.cameraX, g.cameraY] }; });
+  expect(after.sel).toBeNull();
+  await expect(page.getByTestId('ui-toast')).toContainText('already has something in production');
+});

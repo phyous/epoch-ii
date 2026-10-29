@@ -109,6 +109,7 @@ import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcC
 import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount, unitPlural, isPluralName } from '../game/plural';
 import { eraName } from '../game/techFlavor';
 import type { Tile, GameLogEntry, City, CivState } from '../game/types';
+import { treasuryBroke, brokeFixes } from '../game/council';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, commodityKnown, routesOf } from '../game/trade';
 import { cityPollution, warmingRisk } from '../game/pollution';
@@ -5530,7 +5531,15 @@ export class App {
     const { net } = this.netGold();
     if (net < 0) {
       const turns = Math.floor(civ.gold / -net);
-      if (turns <= 5) out.push({ text: turns <= 0 ? `Treasury is empty (${net} gold/turn): buildings will be sold next turn!` : `Treasury will be empty in ${turns} turn${turns === 1 ? '' : 's'} (${net} gold/turn); buildings will then be sold.` });
+      // NO-COINAGE-EARLY (b229): with tax already capped, the warning names the way out
+      // (and the tech Coinage needs) instead of only counting down.
+      let fix = '';
+      try {
+        if (treasuryBroke(g)) fix = ` ${brokeFixes(g)}`;
+      } catch {
+        fix = '';
+      }
+      if (turns <= 5) out.push({ text: (turns <= 0 ? `Treasury is empty (${net} gold/turn): buildings will be sold next turn!` : `Treasury will be empty in ${turns} turn${turns === 1 ? '' : 's'} (${net} gold/turn); buildings will then be sold.`) + fix });
     }
     // LAST-DEFENDER-NO-WARNING: a city about to be left undefended leads the list, so the
     // report's first rows and the notification stack always carry it.
@@ -5850,6 +5859,17 @@ export class App {
     }
     const na = this.nextAction();
     if (na.state === 'waiting' || na.state === 'over') return;
+    // CHOOSE-PROD-STALE (b229): the disc still read "Choose production" for a prompt that had
+    // already been answered (the city auto-picked); that press must not jump to the next unit
+    // (QA: it selected a Warrior and scrolled the map). It repaints the disc and says why.
+    const painted = btn?.dataset.testid === 'btn-endturn' ? btn.dataset.state : undefined;
+    if (painted === 'production' && na.state !== 'production') {
+      const who = btn?.dataset.sub;
+      this.syncEndTurnToast();
+      this.showToast(`${who ? `${who} already` : 'Every city already'} has something in production.`, 2500);
+      btn?.blur();
+      return;
+    }
     if (na.state === 'research') {
       // END-TURN-RESEARCH-GUARD (b214): the same guard (picker + why) as every end-turn path.
       this.endTurnBlockedByResearch();
@@ -6179,6 +6199,9 @@ export class App {
       // FOREIGN-EVENT-IN-REPORT (b224): a rival city's internal news (growth, upkeep disbands)
       // that an embassy shows stays in the Log; the turn report is our own news.
       if (this.foreignCityNews(e)) continue;
+      // TRIBUTE-REPEATS (b229): tribute the player paid in a dialog on their own turn was
+      // answered (and toasted) then; the next turn's report does not say it again.
+      if (typeof e.turn === 'number' && e.turn < turn && e.kind === 'diplomacy' && text.startsWith(`The ${CIVS[pid]?.name ?? ''} pay `) && / gold in tribute to the /.test(text)) continue;
       if (e.tag === 'work') {
         const wAt = logTarget(g, e);
         const key = `${text}@${wAt?.x ?? ''},${wAt?.y ?? ''}`;
@@ -14453,6 +14476,25 @@ export class App {
       ['factory', city.size >= 8],
       ['sewer', city.size >= 12],
     ];
+    // ADVISOR-BANKRUPTS (b229): broke with tax at its cap, the advisers stop naming upkeep
+    // buildings (QA: Library/Temple/Granary led to bankruptcy sales); a Marketplace (more
+    // gold), then Coinage, then a defender; else nothing rather than more upkeep.
+    const broke = (() => {
+      try {
+        return treasuryBroke(g);
+      } catch {
+        return false;
+      }
+    })();
+    if (broke) {
+      if (ok('marketplace')) return 'marketplace';
+      if (ok('coinage')) return 'coinage';
+      if (defenders < 2) {
+        const d = bestDefender();
+        if (d) return d;
+      }
+      return null;
+    }
     for (const [id, want] of plan) if (want && ok(id)) return id;
     if (defenders < 2) {
       const d = bestDefender();
