@@ -745,6 +745,7 @@ export class App {
   /** DISBAND-CONFIRM-DROPPED (b210): the unit a press on an armed Confirm will disband. */
   disbandPress: number | null = null;
   joinPress: number | null = null;
+  sciencePickerReopenQueued = false;
   joinClickSwallowUntil = 0;
   disbandClickSwallowUntil = 0;
   /** REPORT-SUMMARY-REPEATS (b226): advisor warnings standing when the last report was built. */
@@ -1685,6 +1686,8 @@ export class App {
     this.warnLogFromTurn = (game as { turn?: number }).turn ?? 0;
     if (this.combatFeedbackTimer !== null) { window.clearTimeout(this.combatFeedbackTimer); this.combatFeedbackTimer = null; }
     this.upkeepRiskSeen.clear();
+    this.sciencePickerGate = false;
+    this.sciencePickerDiscovered = null;
     this.game = game;
     this.captureCombats(game);
     (window as unknown as { __epochGame: Game; __epochApp: App }).__epochGame = game;
@@ -15251,6 +15254,20 @@ export class App {
       overlay.innerHTML = '';
     }
     this.syncEndTurnToast();
+    // TECH-PICKER-NOT-SHOWN (b229 B): Civ II asks for the next advance at once. A dialog that
+    // closed the overlay while the research choice was still open (header "No research", the
+    // picker only came back on an unrelated click, T48/T58/T68) gives the picker back.
+    if (this.sciencePickerGate && !this.sciencePickerReopenQueued) {
+      this.sciencePickerReopenQueued = true;
+      window.setTimeout(() => {
+        this.sciencePickerReopenQueued = false;
+        const g = this.game;
+        if (!g || g.gameOver || !this.sciencePickerGate || this.menuIsOpen()) return;
+        if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return;
+        if (this.root.querySelector('[data-testid="moment-layer"]')) return;
+        if (this.needsSciencePicker()) this.showSciencePicker(this.sciencePickerDiscovered);
+      }, 0);
+    }
   }
 
   /**

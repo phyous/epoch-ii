@@ -122,3 +122,18 @@ test('b229 A: map Disband Confirm takes a plain click after a slow 9.5 s read (o
   await vis.first().click();
   await expect.poll(alive).toBe(false);
 });
+
+test('b229 B: after a discovery the research picker is up at once and comes back if another dialog closes it (no "No research" until a click)', async ({ page }) => {
+  await load(page, B184_2(), 75);
+  await page.evaluate(() => { const g = (window as any).__epochGame; const c = g.playerCiv; c.researchProgress = g.researchCost(c, c.researching) - 1; });
+  await page.getByTestId('btn-endturn-anyway').click();
+  const picker = page.locator('[data-testid="overlay"]:not(.hidden) [data-testid="science-picker"]');
+  await expect(picker).toBeVisible({ timeout: 15_000 });
+  // Another dialog's close (QA T48/T58/T68: the header said "No research", no picker).
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay());
+  await expect(picker).toBeVisible({ timeout: 2000 });
+  // Later still puts it off.
+  await page.getByTestId('science-later').click();
+  await page.waitForTimeout(600);
+  await expect(picker).toHaveCount(0);
+});
