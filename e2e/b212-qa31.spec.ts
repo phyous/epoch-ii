@@ -19,18 +19,41 @@ test('TAX-SHIFT-TOAST: the Science screen slider, driven by keys, toasts every t
   await expect(page.getByText(/Tax rises to \d+%/).first()).toBeVisible();
 });
 
-test('SILENT-SHRINK: a seen rival city losing population to an Engineers build is in the turn report (Pisae 4 → 3, T555)', async ({ page }) => {
+test('SILENT-SHRINK + SHRINK-FOG (b225): a rival shrink line is on the report only with an embassy or the city in view', async ({ page }) => {
   await loadExport(page, readFileSync(SAVE), 555);
-  const text = await page.evaluate(() => {
+  const r = await page.evaluate(() => {
     const a = (window as unknown as W).__epochApp as any;
     const g = a.game;
+    const pid = g.config.playerCivId;
     const line = g.logEntries.find((e: any) => /Pisae built Engineers \(size 4 → 3\)/.test(e.text));
-    if (!line || !g.logEntryVisible(line)) return 'no visible log line';
-    a.hideOverlay?.();
-    a.showTurnReport(g.logEntries.filter((e: any) => e.turn === 555), 555);
-    return (document.querySelector('[data-testid="turn-report"]') as HTMLElement).innerText;
+    if (!line) return null;
+    const city = g.cities.find((c: any) => c.name === 'Pisae');
+    const tile = g.map.tiles[city.y][city.x];
+    const owner = city.civId;
+    const emb0 = [...g.playerCiv.embassies];
+    const vis0 = { ...(tile.visible ?? {}) };
+    const show = () => {
+      a.hideOverlay?.();
+      a.showTurnReport(g.logEntries.filter((e: any) => e.turn === 555), 555);
+      return (document.querySelector('[data-testid="turn-report"]') as HTMLElement).innerText.includes('Pisae built Engineers (size 4 → 3)');
+    };
+    // Fogged: no embassy, not seen then, not in view now.
+    const seen0 = line.seen;
+    delete line.seen;
+    g.playerCiv.embassies = emb0.filter((c: number) => c !== owner);
+    tile.visible = { ...vis0, [pid]: false };
+    const fogged = show();
+    // Embassy only.
+    g.playerCiv.embassies = [...g.playerCiv.embassies, owner];
+    const embassy = show();
+    // In view only.
+    g.playerCiv.embassies = emb0.filter((c: number) => c !== owner);
+    line.seen = true;
+    const visible = show();
+    g.playerCiv.embassies = emb0; tile.visible = vis0; if (seen0) line.seen = seen0; else delete line.seen;
+    return { fogged, embassy, visible };
   });
-  expect(text).toContain('Pisae built Engineers (size 4 → 3)');
+  expect(r).toEqual({ fogged: false, embassy: true, visible: true });
 });
 
 test('PROD-PROMPT-REPEATS: Antium put off with Later is not asked again at the next turn start', async ({ page }) => {

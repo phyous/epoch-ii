@@ -4660,7 +4660,8 @@ export class App {
       toggleMenuPanel(this);
       return;
     }
-    if (this.drawerOpen) this.closeDrawer();
+    // HAMBURGER-FIRST-CLICK-DEAD (b225): a stale drawerOpen (drawer not on screen) opens it.
+    if (this.drawerOpen && this.root.querySelector('#game')?.classList.contains('drawer-open')) this.closeDrawer();
     else this.openDrawer();
   }
 
@@ -5494,7 +5495,17 @@ export class App {
         // condition, not news: it shows the turn it appears (or changes), not every turn after
         // (Rome, Neapolis … repeated T301-315 while nothing was ever disbanded). The city
         // screen's hint keeps saying it for as long as it holds.
-        const seen = this.upkeepRiskSeen.get(c.id);
+        // SHIELD-STRAIN-WARN-SPAM (b225): once said, the same line is not said again when the
+        // condition lapses and comes back (Pompeii T685 → T693), nor after a reload: the last
+        // copy in the Log counts as said.
+        let seen = this.upkeepRiskSeen.get(c.id);
+        if (risk && !seen) {
+          const prev = [...coerceArrayProp<GameLogEntry>(g, 'logEntries')].reverse().find((e) => typeof e.text === 'string' && e.text.startsWith(`${c.name} spends all `));
+          if (prev && prev.text === risk && prev.turn < g.logTurn()) {
+            seen = { text: risk, turn: prev.turn };
+            this.upkeepRiskSeen.set(c.id, seen);
+          }
+        }
         if (risk && (!seen || seen.text !== risk || seen.turn === g.turn)) {
           out.push({ text: risk, x: c.x, y: c.y, cityId: c.id });
           if (!seen || seen.text !== risk) {
@@ -5502,7 +5513,6 @@ export class App {
             if (opts.throttle) this.logWarningOnce(risk, c);
           }
         }
-        if (!risk) this.upkeepRiskSeen.delete(c.id);
       }
       if (y.food < 0) {
         // GROWTH-REPORT-STARVING-MISMATCH: the same net food as the city list (calcCityYield,
@@ -6093,7 +6103,7 @@ export class App {
       if (TRANSIENT_REFUSAL.test(text)) continue;
       // FOREIGN-EVENT-IN-REPORT (b224): a rival city's internal news (growth, upkeep disbands)
       // that an embassy shows stays in the Log; the turn report is our own news.
-      if (e.tag !== 'world' && Array.isArray(e.civIds) && e.civIds.length && !e.civIds.includes(g.config.playerCivId) && (e.kind === 'city' || GameClass.CITY_LOG.test(text)) && !/\(size \d+ → \d+\)/.test(text)) continue;
+      if (this.foreignCityNews(e)) continue;
       if (e.tag === 'work') {
         const wAt = logTarget(g, e);
         const key = `${text}@${wAt?.x ?? ''},${wAt?.y ?? ''}`;
@@ -6151,7 +6161,7 @@ export class App {
         (e.kind === 'city' && (!!mentionsMine || (!rivalCityOnly && important.test(text) && !mentionsRival) || /captur|destroy/i.test(text))) ||
         // SILENT-SHRINK (b212, b183 #31 Pisae 4 → 3 at T555): a rival city the player can see
         // that loses population (a Settlers/Engineers build) is reported, not only logged.
-        (e.kind === 'city' && rivalCityOnly && /\(size \d+ → \d+\)/.test(text) && g.logEntryVisible(e)) ||
+        (e.kind === 'city' && rivalCityOnly && /\(size \d+ → \d+\)/.test(text) && this.rivalShrinkInView(e)) ||
         ((e.kind === 'info' || e.kind === 'pollution' || e.kind === 'spy') && !!mentionsMine && important.test(text)) ||
         // LOG-AUDIT: a positionless pollution line that names no rival is world news, not noise.
         (e.kind === 'pollution' && !eAt && !mentionsRival && !rivalCityOnly);
@@ -6335,7 +6345,9 @@ export class App {
     // stands. This turn's other lines (a rival's space part, a discovery), idle cities and the
     // advisors' warnings keep the report from reading "A quiet year".
     if (!picks.length) {
-      for (const e of entries) if (e && e.turn === turn && g.logEntryVisible(e) && !/^Game loaded/.test(String(e.text))) picks.push({ text: String(e.text), kind: e.kind, x: e.x, y: e.y, cityId: e.cityId });
+      // FOREIGN-EVENT-IN-REPORT (b225): this fallback was how a rival's city news (Peking's
+      // disband, Pisae's growth) reached a quiet turn's report: same rule as the main loop.
+      for (const e of entries) if (e && e.turn === turn && g.logEntryVisible(e) && !/^Game loaded/.test(String(e.text)) && !this.foreignCityNews(e)) picks.push({ text: String(e.text), kind: e.kind, x: e.x, y: e.y, cityId: e.cityId });
     }
     if (!picks.length && idleNow.length) {
       const text = `Idle: ${idleNow.map((c) => c.name).join(', ')} ${idleNow.length === 1 ? 'has' : 'have'} nothing in production.`;
@@ -6424,6 +6436,56 @@ export class App {
    * in, so not yet really seen) a click passes through to the map instead of landing on
    * 'Open the full log' or a line.
    */
+  /**
+   * SHRINK-FOG (b225): a rival city's "(size N → M)" line is turn-report news only when we hold
+   * an embassy with its owner or saw its tile when it happened (or see the city now).
+   */
+  /**
+   * GOV-SCREEN-NO-ADVICE (b225): the Domestic Advisor's pick on the Government screen. In peace
+   * the freest government known (trade and science); at war one that keeps units in the field
+   * without war weariness (Communism, Fundamentalism, Monarchy).
+   */
+  govAdviceText(civ: CivState, avail: string[]): string {
+    const atWar = (civ.atWar ?? []).length > 0;
+    const order = atWar ? ['collective', 'creed', 'monarchy', 'senate', 'commonwealth', 'autocracy'] : ['commonwealth', 'senate', 'collective', 'monarchy', 'creed', 'autocracy'];
+    const best = order.find((id) => avail.includes(id) || civ.government === id);
+    if (!best) return '';
+    const name = getGovernment(best as Parameters<typeof getGovernment>[0]).name;
+    const why = atWar
+      ? 'we are at war, and it keeps our armies in the field without unrest at home'
+      : best === 'commonwealth' || best === 'senate'
+        ? 'we are at peace, and it brings the most trade and science'
+        : 'it is the best government we know';
+    if (civ.anarchyTurns <= 0 && civ.government === best) return `Domestic Advisor: ${name} serves us well — ${why}.`;
+    return `Domestic Advisor: we recommend ${name}: ${why}.`;
+  }
+
+  govAdviceHtml(civ: CivState, avail: string[]): string {
+    const t = this.govAdviceText(civ, avail);
+    return t ? `<p class="gov-advice" data-testid="gov-advice">${escAttr(t)}</p>` : '';
+  }
+
+  /** A rival's own city news (not world news, not ours): Log only, never the turn report. */
+  foreignCityNews(e: GameLogEntry): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const text = String(e.text ?? '');
+    // A rival's space part (Civ II reports the race through an embassy) stays news (b215).
+    if (/\(ship: /.test(text)) return false;
+    return e.tag !== 'world' && Array.isArray(e.civIds) && e.civIds.length > 0 && !e.civIds.includes(g.config.playerCivId) && (e.kind === 'city' || GameClass.CITY_LOG.test(text)) && !(/\(size \d+ → \d+\)/.test(text) && this.rivalShrinkInView(e));
+  }
+
+  rivalShrinkInView(e: GameLogEntry): boolean {
+    const g = this.game;
+    if (!g) return false;
+    if (e.seen) return true;
+    const pid = g.config.playerCivId;
+    const emb = (g.playerCiv?.embassies ?? []) as number[];
+    if ((e.civIds ?? []).some((id) => id !== pid && emb.includes(id))) return true;
+    const t = e.x !== undefined && e.y !== undefined ? g.map?.tiles[e.y]?.[e.x] : undefined;
+    return !!(t as { visible?: Record<number, boolean> } | undefined)?.visible?.[pid];
+  }
+
   private reportArmTimer: number | null = null;
   /** The mouse's last spot: while arming the card takes no hover, so :hover can stay stale after. */
   private lastPtr: { x: number; y: number } | null = null;
@@ -12605,7 +12667,7 @@ export class App {
           </div>
           <div class="dl-actions">
             <button type="button" class="btn btn--secondary btn--sm dl-meet diplo-meet-btn" data-meet="${c.id}" data-testid="diplo-meet-${c.id}" aria-label="Meet ${escAttr(g.leaderOf(c.id))} of the ${escAttr(c.name)}">${glyph('diplo')}Meet</button>
-            <button type="button" class="btn btn--secondary btn--sm" data-peace="${c.id}" data-testid="diplo-peace-${c.id}" aria-label="Peace with the ${escAttr(c.name)}: open the audience"${rel === 'Cease-fire' ? '' : ` disabled hidden title="${atWar ? 'A cease-fire comes first' : 'Already at peace'}"`}>Peace</button>
+            <button type="button" class="btn btn--secondary btn--sm" data-peace="${c.id}" data-testid="diplo-peace-${c.id}" aria-label="Peace with the ${escAttr(c.name)}: open the audience"${rel === 'Cease-fire' || rel === 'No treaty' ? '' : ` disabled hidden title="${atWar ? 'A cease-fire comes first' : 'Already at peace'}"`}>Peace</button>
             <button type="button" class="btn btn--secondary btn--sm" data-cease="${c.id}" data-testid="diplo-cease-${c.id}" aria-label="Cease-fire with the ${escAttr(c.name)}: open the audience"${atWar ? '' : ' disabled hidden title="Not at war"'}>Cease-fire</button>
             ${hasEmbassy && !atWar ? `<button type="button" class="btn btn--secondary btn--sm" data-ally="${c.id}" data-testid="diplo-ally-${c.id}" aria-label="Alliance with the ${escAttr(c.name)}: open the audience">Alliance</button>` : ''}
             ${atWar ? '' : `<button type="button" class="btn btn--danger btn--sm" data-war="${c.id}" data-testid="diplo-war-${c.id}" aria-label="Declare war on the ${escAttr(c.name)}">${glyph('sword')}War</button>`}
@@ -12989,6 +13051,7 @@ export class App {
             ? `Anarchy ends in ${plural(civ.anarchyTurns, 'turn')}${civ.pendingGovernment ? `; then ${getGovernment(civ.pendingGovernment).name} takes effect` : ''}.`
             : `A revolution now means ${plural(anarchyLen, 'turn')} of anarchy${liberty ? ' (Hall of Free Assembly)' : ' (anarchy ends on the next Oedo year, every 4th turn)'}. Tap a government to compare, then confirm.`
         }</p>
+        ${this.govAdviceHtml(civ, avail.map((a) => a.id))}
         <div class="gov-grid" data-testid="gov-grid">
           ${cards}
         </div>
