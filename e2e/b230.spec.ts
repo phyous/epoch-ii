@@ -86,6 +86,8 @@ test('b230 FIRST-CLICK-ENDTURN: End Turn Now with a window held behind the menu 
 
 test('b230 BUTTON-MORPHS-UNDER-CURSOR: a disc press right after it changes action is ignored; a later one works', async ({ page }) => {
   await load(page, B184_7(), 195);
+  const bb = (await page.getByTestId('btn-endturn').boundingBox())!;
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
   const r = await page.evaluate(() => {
     const a = (window as any).__epochApp, g = a.game;
     const before = g.selectedUnitId;
@@ -190,4 +192,16 @@ test('b230 UPKEEP-STALL-ADVICE: with unit upkeep eating production the advisor d
   });
   expect(r.up).toBeGreaterThan(0);
   if (r.id && !r.unit) expect(r.turns).toBeLessThanOrEqual(40);
+});
+
+test('b230 NEXT-UNIT-SILENT: Next unit walks every unit needing orders, not two on one tile in turn (qa195 T203)', async ({ page }) => {
+  await load(page, fx('qa195-t203.export.json.gz'), 203);
+  const n = await page.evaluate(() => (window as any).__epochApp.playerMovableUnits().length);
+  const seen = new Set<number>();
+  for (let i = 0; i < n; i++) {
+    await page.waitForTimeout(350);
+    await page.getByTestId('btn-endturn').click();
+    seen.add(await page.evaluate(() => (window as any).__epochGame.selectedUnitId));
+  }
+  expect(seen.size).toBe(n);
 });

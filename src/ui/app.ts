@@ -2554,6 +2554,29 @@ export class App {
     return s.x >= mx && s.x <= r.viewW - mx && s.y >= my + 40 && s.y <= bottom;
   }
 
+  /**
+   * NEXT-UNIT-SILENT (b230): an explicit Next unit press walks every unit needing orders in
+   * turn (it used to pick the nearest, so two units on one tile took turns and the rest were
+   * never reached), and says what happened when the change is not visible (same tile, or
+   * nobody else to move).
+   */
+  nextUnitPressed(): void {
+    const g = this.game;
+    if (!g) return;
+    const before = g.units.find((u) => u.id === g.selectedUnitId);
+    const moved = this.selectNextMovableUnit({ cycle: true });
+    const now = g.units.find((u) => u.id === g.selectedUnitId);
+    if (!moved || !now || now.id === before?.id) {
+      this.showToast('No other unit needs orders: fortified and sentried units wait. End the turn when ready.', 3000);
+      return;
+    }
+    if (before && before.x === now.x && before.y === now.y) {
+      const here = this.playerMovableUnits().filter((u) => u.x === now.x && u.y === now.y);
+      const k = here.findIndex((u) => u.id === now.id) + 1;
+      this.showToast(`Next: ${g.getUnitType(now.typeId).name} on the same tile${here.length > 1 ? ` (${k} of ${here.length} here)` : ''}.`, 2200);
+    }
+  }
+
   selectNextMovableUnit(opts?: { keepCameraIfVisible?: boolean; cycle?: boolean; onlyIfVisible?: boolean }): boolean {
     const g = this.game;
     if (!g) return false;
@@ -5896,7 +5919,7 @@ export class App {
     }
     if (na.state === 'unit') {
       this.clearGotoPreview();
-      this.selectNextMovableUnit();
+      this.nextUnitPressed();
       this.updateHUD();
       if (source === 'key') this.flashUnitsNeedOrdersHint();
       if (ev) this.afterOrdersUi(ev);
@@ -7142,10 +7165,13 @@ export class App {
     }
     if (action !== 'paradrop' && action !== 'rebase' && action !== 'unload' && action !== 'airlift' && this.targetMode) this.cancelTargetMode(false);
     switch (action) {
-      case 'next':
-        this.selectNextMovableUnit();
+      case 'next': {
+        // NEXT-UNIT-SILENT (b230): with no other unit needing orders (a fortified Archer
+        // selected, T201) the press did nothing visible; it says so.
+        this.nextUnitPressed();
         done();
         return;
+      }
       case 'view-city': {
         const c = (u && g.cityAt(u.x, u.y)) || g.selectedCity();
         if (c && c.civId === g.config.playerCivId) this.openCityById(c.id);
@@ -9123,7 +9149,8 @@ export class App {
     if (disc.dataset.state === state && disc.dataset.count === String(na.count) && disc.dataset.sub === na.sub) return;
     const prev = disc.dataset.state;
     // BUTTON-MORPHS-UNDER-CURSOR (b230): note when the disc changes action under the pointer.
-    if (prev !== state) disc.dataset.changedAt = String(performance.now());
+    // Only a change under the pointer counts (a repaint after a load or a closed window is not).
+    if (prev && prev !== state && disc.matches(':hover')) disc.dataset.changedAt = String(performance.now());
     disc.dataset.state = state;
     disc.dataset.count = String(na.count);
     disc.dataset.sub = na.sub;
