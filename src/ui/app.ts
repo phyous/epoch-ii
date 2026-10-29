@@ -744,6 +744,9 @@ export class App {
   /** DISBAND-CONFIRM-DROPPED (b210): the unit a press on an armed Confirm will disband. */
   disbandPress: number | null = null;
   disbandClickSwallowUntil = 0;
+  /** REPORT-SUMMARY-REPEATS (b226): advisor warnings standing when the last report was built. */
+  advisorWarnShown = new Set<string>();
+  advisorWarnGame: unknown = null;
   /** UPKEEP-WARN-REPEATS (b208): the at-risk warning each city last showed, and on which turn. */
   /**
    * TAX-SHIFT-TOAST (b212): a Science or Luxury slider that moves the tax rate says so, from
@@ -6381,7 +6384,18 @@ export class App {
     }
     if (!picks.length) {
       try {
-        for (const r of buildAdvisorReports(g)) for (const l of r.lines) if ((l.tone === 'warn' || l.tone === 'war') && picks.length < 3) picks.push({ text: `⚠ ${l.text}`, kind: 'warn' });
+        // REPORT-SUMMARY-REPEATS (b226): an advisor's standing warning ('5 cities make no spare
+        // shields', 'At war with: only the Barbarians', '2 cities without a garrison') is said
+        // once, and again only when its text changes (or it lapses and returns).
+        if (this.advisorWarnGame !== g) { this.advisorWarnGame = g; this.advisorWarnShown = new Set(); }
+        const standing: string[] = [];
+        for (const r of buildAdvisorReports(g)) for (const l of r.lines) if (l.tone === 'warn' || l.tone === 'war') standing.push(l.text);
+        const said = new Set<string>();
+        for (const text of standing) {
+          if (this.advisorWarnShown.has(text)) said.add(text);
+          else if (picks.length < 3) { picks.push({ text: `⚠ ${text}`, kind: 'warn' }); said.add(text); }
+        }
+        this.advisorWarnShown = said;
       } catch { /* belt */ }
     }
     if (!picks.length) {

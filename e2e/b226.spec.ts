@@ -58,3 +58,30 @@ test('b226 #2: at war with only the Barbarians, the Domestic Advisor does not sa
   expect(r.text).not.toMatch(/at war/);
   expect(r.real).toMatch(/we are at war/);
 });
+
+test("b226 #3: the turn report's advisor summary lines are said once, and again only when they change", async ({ page }) => {
+  await load703(page);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    a.foresightWarnings = () => [];
+    const report = () => {
+      g.turn += 1;
+      a.showTurnReport([], g.turn);
+      return (document.querySelector('[data-testid="turn-report"]') as HTMLElement | null)?.innerText ?? '';
+    };
+    const out = [report(), report()];
+    // A change in the line (one more city without a garrison) is news again.
+    const city = g.cities.find((c: any) => c.civId === g.config.playerCivId && c.name === 'Rome');
+    const guards = g.units.filter((u: any) => u.civId === g.config.playerCivId && u.x === city.x && u.y === city.y);
+    for (const u of guards) { u.x = -50; }
+    out.push(report());
+    return out;
+  });
+  expect(r[0]).toMatch(/no spare shields/);
+  expect(r[0]).toMatch(/without a garrison/);
+  expect(r[1]).not.toMatch(/no spare shields/);
+  expect(r[1]).not.toMatch(/without a garrison/);
+  expect(r[1]).not.toMatch(/only the Barbarians/);
+  expect(r[2]).toMatch(/3 cities without a garrison/);
+  expect(r[2]).not.toMatch(/no spare shields/);
+});
