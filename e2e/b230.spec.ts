@@ -139,3 +139,9 @@ test('b230 DISCOVERY-NO-PICKER (regression guard, passes on base: not reproduced
   expect(await res()).toBeNull();
   await expect(page.getByTestId('science-picker')).toBeVisible({ timeout: 5000 });
 });
+
+test('b230 D TRADE-NO-ADVICE at the tax cap: qa195 T203 (-1 gold/turn, tax at its government cap) gets Trade advice', async ({ page }) => {
+  await load(page, fx('qa195-t203.export.json.gz'), 203);
+  await page.evaluate(() => (window as any).__epochApp.showAdvisors('trade'));
+  await expect(page.getByTestId('trade-advice')).toBeVisible();
+});
