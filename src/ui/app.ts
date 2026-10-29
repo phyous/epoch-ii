@@ -106,7 +106,7 @@ import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
-import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount, unitPlural } from '../game/plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount, unitPlural, isPluralName } from '../game/plural';
 import { eraName } from '../game/techFlavor';
 import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
@@ -5621,7 +5621,7 @@ export class App {
           const dirs = [...new Set(w.map((x) => x.dir))];
           const dirList = dirs.length > 1 ? `${dirs.slice(0, -1).join(', ')} and ${dirs[dirs.length - 1]}` : dirs[0];
           // FOREIGN-UNIT-STARVES-CITY (b221): name the unit types too ("Chinese units (Warrior, Engineers)").
-          const types = [...new Set(w.map((x) => x.typed.replace(x.unit.replace(/ unit$/, ''), '').trim()).filter((t) => t && t !== 'unit'))];
+          const types = [...new Set(w.map((x) => x.typed.replace(x.unit.replace(/ unit$/, ''), '').replace(/ unit$/, '').trim()).filter((t) => t && t !== 'unit'))];
           const whoMany = (w.every((x) => x.unit === first.unit) ? unitPlural(first.unit.replace(/^An? /, '')) : 'foreign units') + (types.length ? ` (${types.join(', ')})` : '');
           let by_ =
             w.length === 1
@@ -6332,6 +6332,12 @@ export class App {
     }
     // REPORT-VS-LOG (b219): every line the report shows is in the Log for this turn too
     // (standing warnings and the Idle line were report-only), once, never as next turn's news.
+    // BOUGHT-AND-BUILT (b227 #7): "Bought: Marketplace in Neapolis, ready at turn end" beside
+    // "Neapolis built Marketplace." told the same thing twice; the built line says it.
+    for (let i = picks.length - 1; i >= 0; i--) {
+      const m = /^Bought: (.+) in (.+), ready at turn end \(\d+ gold\)\.$/.exec(picks[i]!.text);
+      if (m && picks.some((p) => p.text === `${m[2]} built ${m[1]}.` || p.text.startsWith(`${m[2]} built ${m[1]} `))) picks.splice(i, 1);
+    }
     {
       const logged = coerceArrayProp<GameLogEntry>(g, 'logEntries');
       const t = g.logTurn();
@@ -6358,6 +6364,9 @@ export class App {
         const cityAt = p.cityId === undefined && p.x !== undefined ? g.cityAt(p.x, p.y!) : undefined;
         this.notifs.push({
           id: `t${g.turn}-${text.slice(0, 60)}`,
+          // REPORT-TOAST-DUPLICATE (b227 #7): the same line was on screen twice (report and
+          // stack). It joins the stack hidden while the report shows it, and stays there after.
+          fromReport: true,
           kind: p.kind === 'warn' && /starv|famine/i.test(text) ? 'food' : notifKindFor(text, p.kind),
           text,
           x: p.x,
@@ -15172,7 +15181,8 @@ export class App {
     const war = barb || (!!me && !!them && areAtWar(me, them));
     // FOREIGN-UNIT-STARVES-CITY (b221): the starvation warning names the unit type too.
     const tn = typed ? g.getUnitType(u.typeId)?.name : undefined;
-    return aOrAn(`${war && !barb ? 'enemy ' : ''}${adj} ${tn ?? 'unit'}`, true);
+    // PLURAL-UNIT-ARTICLE (b227 #7): "a Chinese Engineers" — a plural-named unit takes 'unit'.
+    return aOrAn(`${war && !barb ? 'enemy ' : ''}${adj} ${tn ? (isPluralName(tn) ? `${tn} unit` : tn) : 'unit'}`, true);
   }
 
   /** Close the current modal and return to the map. */

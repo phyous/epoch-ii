@@ -108,3 +108,42 @@ test('b227 #6: the climate card waits for the Science Advisor to close, and does
   expect(s).toContain('6 fertile tiles turned to desert or swamp.');
   expect(s).not.toMatch(/\b0 coastal/);
 });
+
+const endTurn = async (page: Page) => {
+  const t0 = await page.evaluate(() => { const a = (window as any).__epochApp; a.hideOverlay?.(); a.doEndTurnNow(); return a.game.turn as number; });
+  for (let k = 0; k < 80 && (await page.evaluate(() => (window as any).__epochGame.turn)) <= t0; k++) {
+    await page.evaluate(() => {
+      const b = document.querySelector('[data-testid="overlay"]:not(.hidden) [data-prod-id], [data-testid="overlay"]:not(.hidden) .prod-item') as HTMLElement | null;
+      if (b) b.click(); else if (!document.querySelector('[data-testid="turn-report"]:not(.hidden)')) (window as any).__epochApp.hideOverlay?.();
+    });
+    await page.waitForTimeout(250);
+  }
+  await page.waitForTimeout(800);
+};
+
+test('b227 #7: a bought build is told once ("Antium built Bank."), report lines are not shown twice on screen, and "a Chinese Engineers unit"', async ({ page }) => {
+  await load(page);
+  await page.evaluate(() => { const g = (window as any).__epochGame; g.hurryProduction(g.cities.find((x: any) => x.name === 'Antium').id); });
+  await endTurn(page);
+  const rep = await page.locator('[data-testid="turn-report"] .turn-report-text').allTextContents();
+  expect(rep.some((t) => t.startsWith('Antium built Bank'))).toBe(true);
+  expect(rep.some((t) => t.startsWith('Bought: Bank in Antium'))).toBe(false);
+  // Its stack copy waits behind the report, and is there once the report closes.
+  const chip = page.locator('[data-testid="notif"]', { hasText: 'Antium built Bank' });
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toBeHidden();
+  await page.evaluate(() => (window as any).__epochApp.hideTurnReport());
+  await expect(chip).toBeVisible();
+  // Article for a plural-named unit.
+  const label = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const pompeii = g.cities.find((c: any) => c.name === 'Pompeii');
+    const chinese = g.civs.findIndex((c: any) => c && /Chin/.test(String(c.name ?? c.civName ?? '')));
+    const civId = chinese >= 0 ? chinese : g.units.find((u: any) => u.typeId === 'engineers' && u.civId !== g.config.playerCivId)?.civId;
+    const u = g.spawnUnit(civId, 'engineers', pompeii.x - 1, pompeii.y + 1);
+    const out = a.unitOnTileLabel(pompeii, u.x, u.y, true);
+    g.units = g.units.filter((x: any) => x !== u);
+    return out;
+  });
+  expect(label).toMatch(/^An? \w+ Engineers unit$/);
+});
