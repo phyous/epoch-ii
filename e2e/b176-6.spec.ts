@@ -26,7 +26,7 @@ test.describe('b176-6', () => {
       w.__epochApp.cityProdTab = 'buildings';
       w.__epochApp.showCity();
     });
-    await page.locator('[data-testid="prod-list"] [data-prod="barracks"]').first().click();
+    await page.locator('[data-testid="prod-list"] [data-prod="barracks"]').first().dblclick();
     await expect(page.getByTestId('prod-switch-confirm-body')).toContainText('keeps 5 of 10 shields and loses 5 shields');
     expect(await page.evaluate(() => { const g = (window as unknown as W).__epochGame; return g.cities.find((x: any) => x.civId === g.config.playerCivId).production; })).toBe('warrior');
     await page.getByTestId('prod-switch-confirm-no').click();

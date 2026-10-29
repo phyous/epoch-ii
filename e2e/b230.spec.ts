@@ -292,3 +292,24 @@ test('b230 R1 IDLE-AFTER-LATER: a city put off with Later stays off the button a
   await page.getByTestId('turn-report').locator('[data-testid="turn-report-open-city"]').first().click();
   await expect.poll(() => page.evaluate(() => (window as any).__epochApp.screen)).toBe('city');
 });
+
+test('b230 PROD-ROW-PICK: in the city production list a click only highlights a row; OK or a double-click commits it', async ({ page }) => {
+  await load(page, fx('b184-12-end.export.json.gz'), 275);
+  const before = await page.evaluate(() => { const a = (window as any).__epochApp, g = a.game; const c = g.cities.find((x: any) => x.name === 'Babylon'); a.openCityById(c.id); return c.production as string; });
+  await page.getByTestId('btn-city-change').click();
+  const rows = page.locator(`[data-testid="prod-list"] [data-prod]:not([data-prod="${before}"])`);
+  const row = rows.first();
+  const id = (await row.getAttribute('data-prod'))!;
+  await row.click();
+  await expect(row).toHaveClass(/is-picked/);
+  expect(await page.evaluate(() => (window as any).__epochGame.cities.find((x: any) => x.name === 'Babylon').production)).toBe(before);
+  await page.getByTestId('btn-city-change').click();
+  await page.locator('[data-testid="prod-switch-confirm"] button.btn--danger, [data-testid="prod-switch-confirm"] [data-confirm]').first().click({ timeout: 1500 }).catch(() => {});
+  await expect.poll(() => page.evaluate(() => (window as any).__epochGame.cities.find((x: any) => x.name === 'Babylon').production)).toBe(id);
+  const row2 = page.locator(`[data-testid="prod-list"] [data-prod]:not([data-prod="${id}"])`).first();
+  const id2 = (await row2.getAttribute('data-prod'))!;
+  await row2.dblclick();
+  await page.locator('[data-testid="prod-switch-confirm"] button.btn--danger, [data-testid="prod-switch-confirm"] [data-confirm]').first().click({ timeout: 1500 }).catch(() => {});
+  await expect.poll(() => page.evaluate(() => (window as any).__epochGame.cities.find((x: any) => x.name === 'Babylon').production)).toBe(id2);
+});
+

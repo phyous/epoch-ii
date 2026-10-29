@@ -47,7 +47,7 @@ for (const [to, want] of [['rifleman', 'repeat'], ['engineers', 'ask']] as const
     await page.locator('[data-testid="prod-tabs"] [data-prod-tab="units"]').click();
     const row = page.locator(`[data-testid="prod-list"] [data-prod="${to}"]`).first();
     await row.scrollIntoViewIfNeeded();
-    await row.click();
+    await row.dblclick();
     await page.getByTestId('prod-switch-confirm-yes').click();
     await page.waitForTimeout(300);
     const r = await page.evaluate(() => {

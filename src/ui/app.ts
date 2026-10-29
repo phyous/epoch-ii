@@ -11673,7 +11673,11 @@ export class App {
       this.showCity();
       if (open) overlay.querySelector('[data-testid="city-catalog"]')?.scrollIntoView({ block: 'nearest' });
     };
-    overlay.querySelector('[data-testid="btn-city-change"]')?.addEventListener('click', () => openCatalog(!this.cityCatalog));
+    overlay.querySelector('[data-testid="btn-city-change"]')?.addEventListener('click', () => {
+      const picked = overlay.querySelector('[data-prod].is-picked') as HTMLElement | null;
+      if (picked) { picked.click(); return; }
+      openCatalog(!this.cityCatalog);
+    });
     overlay.querySelectorAll('[data-city-catalog-open]').forEach((b) => b.addEventListener('click', () => openCatalog(true)));
     overlay.querySelector('[data-testid="btn-city-autoassign"]')?.addEventListener('click', () => {
       (overlay.querySelector('.mini-cell.is-city') as HTMLElement | null)?.click();
@@ -11772,6 +11776,17 @@ export class App {
     });
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        // PROD-ROW-PICK (b230, Civ II): a click highlights the row; Change/OK, a second click
+        // on it or a double-click commits it. A stray click no longer switches the build.
+        const rowEl = btn as HTMLElement;
+        if (!rowEl.classList.contains('is-picked') && !rowEl.dataset.prodConfirmed) {
+          overlay.querySelectorAll('[data-prod].is-picked').forEach((o) => { o.classList.remove('is-picked'); o.removeAttribute('aria-selected'); });
+          rowEl.classList.add('is-picked');
+          rowEl.setAttribute('aria-selected', 'true');
+          const ch = overlay.querySelector('[data-testid="btn-city-change"]') as HTMLElement | null;
+          if (ch) { ch.textContent = 'OK'; ch.dataset.commitPick = '1'; }
+          return;
+        }
         // NEXTIDLE follow-up3: never let city-panel prod clicks throw .length
         try {
           hydrateCity(city);

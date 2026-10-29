@@ -80,7 +80,7 @@ test('PROD-SWITCH-CLOSES-CITY: the city screen stays open behind "Change product
       w.__epochApp.showCity();
     });
   await open();
-  await page.locator('[data-testid="prod-list"] [data-prod="barracks"]').first().click();
+  await page.locator('[data-testid="prod-list"] [data-prod="barracks"]').first().dblclick();
   await expect(page.getByTestId('prod-switch-confirm-body')).toContainText('keeps 5 of 10 shields');
   // Both at once: the dialog over the city, not instead of it.
   await expect(page.getByTestId('city-modal')).toBeVisible();
@@ -88,7 +88,7 @@ test('PROD-SWITCH-CLOSES-CITY: the city screen stays open behind "Change product
   await expect(page.getByTestId('city-modal')).toBeVisible();
   expect(await prod()).toBe('warrior');
   await open();
-  await page.locator('[data-testid="prod-list"] [data-prod="barracks"]').first().click();
+  await page.locator('[data-testid="prod-list"] [data-prod="barracks"]').first().dblclick();
   await expect(page.getByTestId('city-modal')).toBeVisible();
   await page.getByTestId('prod-switch-confirm-yes').click();
   await expect(page.getByTestId('city-modal')).toBeVisible();

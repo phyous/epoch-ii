@@ -939,3 +939,4 @@ button.support-unit-row:focus-visible { outline: 2px solid var(--brass-600, #a07
 /* CANT-SUPPORT-TRUNCATED (b178): the flag wraps in a narrow catalogue, never "Can't su…". */
 .prod-row .prod-note.prod-support-flag,
 .prod-row .prod-note[data-testid^="prod-support-flag-"] { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: normal; line-height: 1.15; }
+.city-v2 [data-prod].is-picked, .prod-list [data-prod].is-picked { background: rgba(176, 134, 50, 0.28); box-shadow: inset 0 0 0 2px var(--brass-500); }

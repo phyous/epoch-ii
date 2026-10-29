@@ -8085,9 +8085,9 @@ test.describe('Epoch II', () => {
 
     await page.locator('[data-prod-tab="buildings"]').click();
     await expect(page.getByTestId('prod-row-barracks')).toBeVisible({ timeout: 5_000 });
-    await page.getByTestId('prod-row-barracks').click();
+    await page.getByTestId('prod-row-barracks').dblclick();
     await page.locator('[data-prod-tab="units"]').click();
-    await page.getByTestId('prod-row-settler').click();
+    await page.getByTestId('prod-row-settler').dblclick();
 
     await expect.poll(async () => {
       return page.evaluate(() => {
@@ -8697,10 +8697,10 @@ test.describe('Epoch II', () => {
     // Buildings → Barracks
     const bldTab = page.locator('[data-prod-tab="buildings"]');
     if (await bldTab.count()) await bldTab.click();
-    await page.getByTestId('prod-row-barracks').click();
+    await page.getByTestId('prod-row-barracks').dblclick();
     // Units → Warrior
     await page.locator('[data-prod-tab="units"]').click();
-    await page.getByTestId('prod-row-settler').click();
+    await page.getByTestId('prod-row-settler').dblclick();
 
     await expect
       .poll(async () => {
