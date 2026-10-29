@@ -6465,7 +6465,11 @@ export class App {
    * without war weariness (Communism, Fundamentalism, Monarchy).
    */
   govAdviceText(civ: CivState, avail: string[]): string {
-    const atWar = (civ.atWar ?? []).length > 0;
+    // GOV-ADVICE-BARBARIAN-WAR (b226): the Barbarians are always hostile, so they are no war
+    // to plan a government around; only a living civilization the Diplomacy screen shows at
+    // war counts (the same rule as the Foreign / Military advisors).
+    const civs = this.game?.civs ?? [];
+    const atWar = (civ.atWar ?? []).some((id) => id !== BARBARIAN_CIV_ID && !civs[id]?.isBarbarian && civs[id]?.alive !== false);
     const order = atWar ? ['collective', 'creed', 'monarchy', 'senate', 'commonwealth', 'autocracy'] : ['commonwealth', 'senate', 'collective', 'monarchy', 'creed', 'autocracy'];
     const best = order.find((id) => avail.includes(id) || civ.government === id);
     if (!best) return '';

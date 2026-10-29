@@ -41,3 +41,20 @@ for (const where of ['bar', 'unit panel'] as const) {
     await expect.poll(() => alive(page, id)).toBe(false);
   });
 }
+
+test('b226 #2: at war with only the Barbarians, the Domestic Advisor does not say "we are at war"', async ({ page }) => {
+  await load703(page);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const civ = a.game.playerCiv;
+    a.showGov();
+    return {
+      atWar: [...civ.atWar],
+      text: (document.querySelector('[data-testid="gov-advice"]') as HTMLElement | null)?.innerText ?? '',
+      real: a.govAdviceText({ ...civ, atWar: [19, 2], anarchyTurns: 0 }, ['collective', 'monarchy', 'commonwealth']),
+    };
+  });
+  expect(r.atWar).toEqual([19]);
+  expect(r.text).toMatch(/Domestic Advisor/);
+  expect(r.text).not.toMatch(/at war/);
+  expect(r.real).toMatch(/we are at war/);
+});
