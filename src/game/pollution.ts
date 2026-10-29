@@ -244,7 +244,9 @@ export function tickGlobalWarming(map: GameMap, rng: RNG, state?: WarmingState, 
     }
   }
   if (report) Object.assign(report, { struck: true, polluted: total, desert, flooded });
-  msgs.push(`Global warming! ${plural(desert, 'fertile tile')} turned to desert or swamp and ${plural(flooded, 'coastal tile')} flooded.`);
+  // b227 #6: only what happened ("0 coastal tiles flooded" was noise).
+  const what = [desert ? `${plural(desert, 'fertile tile')} turned to desert or swamp` : '', flooded ? `${plural(flooded, 'coastal tile')} flooded` : ''].filter(Boolean);
+  msgs.push(what.length ? `Global warming! ${what.join(' and ')}.` : 'Global warming struck, but no land changed this time.');
   return msgs;
 }
 

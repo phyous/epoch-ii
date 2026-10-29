@@ -29,7 +29,7 @@ test('CEASEFIRE-GREYED-AT-WAR: with no treaty, Cease-fire says why (not at war) 
   await expect(page.getByTestId('dm-treaty')).toHaveText('No treaty');
   const cf = page.getByTestId('dm-ceasefire');
   await expect(cf).toBeDisabled();
-  await expect(page.getByTestId('diplo-meeting')).toContainText('Not at war: no treaty stands, so propose peace');
+  await expect(page.getByTestId('diplo-meeting')).toContainText('You are not at war, so there is nothing to pause; propose peace instead');
   await expect(page.getByTestId('dm-peace')).toBeEnabled();
 });
 

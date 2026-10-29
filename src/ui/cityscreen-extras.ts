@@ -65,6 +65,13 @@ export function cityNavHtml(app: App, city: City): string {
 
 /** PRESENT-DISBAND (b219): the unit whose Disband button in Units present shows Confirm. */
 let presentDisbandArmed: number | null = null;
+/** b227 #1: when the armed Confirm lapses (performance.now()), so its countdown can tick. */
+let presentArmUntil = 0;
+/** b227 #1: 'Confirm (Ns)' counting down, 'Confirm?' once past the window (kept while hovered). */
+function presentArmLabel(): string {
+  const left = Math.ceil((presentArmUntil - performance.now()) / 1000);
+  return left >= 1 ? `Confirm (${left}s)` : 'Confirm?';
+}
 
 /** Units standing in the city (Civ II "units present"), with quick orders. */
 export function unitsPresentHtml(app: App, city: City): string {
@@ -87,7 +94,7 @@ export function unitsPresentHtml(app: App, city: City): string {
           ${canFort ? `<button type="button" data-present-act="fortify" data-unit-id="${u.id}" data-testid="present-fortify" title="${u.fortified ? 'Unfortify' : 'Fortify'}" aria-pressed="${u.fortified}"${u.fortified ? ' class="on"' : ''}>${glyph('fortify')}</button>` : ''}
           ${u.homeCityId !== city.id ? `<button type="button" data-present-act="rehome" data-unit-id="${u.id}" data-testid="present-rehome" title="Rehome: ${esc(city.name)} supports this unit">${glyph('home')}</button>` : ''}
           ${presentDisbandArmed === u.id
-            ? `<button type="button" class="danger on" data-present-act="disband" data-armed="1" data-unit-id="${u.id}" data-testid="present-disband" title="Click again to disband" aria-label="Confirm disband">Confirm</button>`
+            ? `<button type="button" class="danger on" data-present-act="disband" data-armed="1" data-unit-id="${u.id}" data-testid="present-disband" title="Click again to disband" aria-label="Confirm disband">${presentArmLabel()}</button>`
             : `<button type="button" data-present-act="disband" data-unit-id="${u.id}" data-testid="present-disband" title="Disband (asks to confirm; half its cost goes to production)" aria-label="Disband">${glyph('disband')}</button>`}
         </span>
       </li>`;
@@ -244,16 +251,26 @@ export function bindCityExtras(app: App, overlay: HTMLElement, city: City): void
           el.classList.add('danger', 'on');
           el.title = 'Click again to disband';
           el.setAttribute('aria-label', 'Confirm disband');
-          el.textContent = 'Confirm';
+          presentArmUntil = performance.now() + 8000;
+          el.textContent = presentArmLabel();
           const id = u.id;
-          window.setTimeout(() => {
-            if (presentDisbandArmed !== id || !el.isConnected) return;
+          // b227 #1: the label counts down (it used to read a static 'Confirm' while the toast
+          // said '8 s'), and the arm does not lapse while the pointer rests on Confirm, so a
+          // slow second click still disbands (as the unit bar's Disband does since b226).
+          const cur = () => overlay.querySelector<HTMLElement>(`[data-present-act="disband"][data-unit-id="${id}"]`);
+          const tick = window.setInterval(() => {
+            const b = cur();
+            if (presentDisbandArmed !== id || !b || !b.isConnected) { window.clearInterval(tick); return; }
+            const want = presentArmLabel();
+            if (b.textContent !== want) b.textContent = want;
+            if (performance.now() < presentArmUntil || b.matches(':hover')) return;
+            window.clearInterval(tick);
             presentDisbandArmed = null;
-            delete el.dataset.armed;
-            el.classList.remove('danger', 'on');
-            el.setAttribute('aria-label', 'Disband');
-            el.innerHTML = glyph('disband');
-          }, 8000);
+            delete b.dataset.armed;
+            b.classList.remove('danger', 'on');
+            b.setAttribute('aria-label', 'Disband');
+            b.innerHTML = glyph('disband');
+          }, 250);
           sfxUiClick();
           app.showToast(`Press Confirm within 8 s to disband ${name}.`);
           return;

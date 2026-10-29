@@ -54,7 +54,7 @@ test.describe('WARMING-EVENT-INVISIBLE', () => {
     await page.evaluate(() => (window as unknown as W).__epochApp.doEndTurn());
     const card = page.getByTestId('world-event-card');
     await expect(card).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('world-event-card-summary')).toContainText(/Global warming has struck: \d+ fertile tiles? turned to desert or swamp and \d+ coastal tiles? flooded\./);
+    await expect(page.getByTestId('world-event-card-summary')).toContainText(/Global warming has struck: \d+ fertile tiles? turned to desert or swamp( and \d+ coastal tiles? flooded)?\./);
     await expect(page.getByTestId('world-event-card-hint')).toContainText('Mass Transit, Solar Plant');
     await expect(page.getByTestId('world-event-card-hint')).toContainText('clean up polluted tiles');
     const texts = await reportTexts(page);

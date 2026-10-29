@@ -1571,3 +1571,7 @@
 .tech-advice summary { cursor: pointer; font-weight: 700; }
 .tech-advice ul { margin: 4px 0 0; padding-left: 16px; }
 .tech-advice .tone-warn { color: var(--ochre-400, #c90); }
+
+/* REPORT-TOAST-DUPLICATE (b227 #7): a report line is not shown twice — its stack copy waits
+   until the turn report closes or fades. */
+.hud2:has(> .turn-report:not(.hidden)) .notif-stack .notif-item.is-report { display: none; }

@@ -249,6 +249,23 @@ export function unlockSummary(techId: string): {
   return { units, buildings, govs, text };
 }
 
+/**
+ * TECH-UNLOCKS-ONE-SOURCE (b227 #12): what an advance opens, as a list, read from the unit,
+ * building and government tables (the science dialog's source), plus any non-item effect
+ * the advance's own text adds. The Science Advisor said "Rocketry opens Shield Cruiser,
+ * Cruise Missile, Flak Battery" from the hand-written string, missing Nuclear Missile.
+ */
+export function techUnlockList(techId: string): string[] {
+  const sum = unlockSummary(techId);
+  const names = [...sum.units, ...sum.buildings, ...sum.govs];
+  const known = new Set([...UNIT_TYPES.map((u) => u.name), ...BUILDINGS.map((b) => b.name), ...GOVERNMENTS.map((g) => g.name)].map((n) => n.toLowerCase()));
+  const tech = getTech(techId);
+  const extra = tech?.unlocks && tech.unlocks !== '—'
+    ? tech.unlocks.split(' / ').map((x) => x.trim()).filter((x) => x && !known.has(x.toLowerCase()) && !names.some((n) => n.toLowerCase() === x.toLowerCase()))
+    : [];
+  return [...names, ...extra];
+}
+
 export function leadsTo(techId: string): TechDef[] {
   return TECHS.filter((t) => t.requires.includes(techId));
 }

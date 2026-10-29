@@ -7,7 +7,7 @@ import { calcCityYield, isInDisorder, civBuildingMaintenance, hydrateCity } from
 import { countGlobalPollution, countCivPollution } from './pollution';
 import { COMMODITIES, citySupplies, cityDemands, routesOf, uniqueRoutesTouching, commodityKnown } from './trade';
 import { relationLabel } from './diplomacy';
-import { researchableTechs, techNodeState } from './tech';
+import { researchableTechs, techNodeState, techUnlockList } from './tech';
 import type { TechDef } from './types';
 import { dist } from './geo';
 import { plural } from './plural';
@@ -378,11 +378,12 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
 function nearScienceHint(civ: { researchGoal?: string | null }, tech: TechDef | null | undefined, game?: Game): AdvisorLine {
   const techLink: AdvisorLink = { label: 'Open Tech', panel: 'tech' };
   const goal = civ.researchGoal ? TECHS.find((t) => t.id === civ.researchGoal) : null;
-  const pick = tech && tech.unlocks && tech.unlocks !== '—' ? tech : goal && goal.unlocks && goal.unlocks !== '—' ? goal : null;
+  const opens = (t: TechDef | null | undefined) => (t ? techUnlockList(t.id) : []);
+  const pick = tech && opens(tech).length ? tech : goal && opens(goal).length ? goal : null;
   if (!pick) return line(tech ? `${tech.name} leads on to new advances.` : 'Choose an advance to research.', { link: techLink });
   const head = pick === goal && pick !== tech ? `Goal ${pick.name}` : pick.name;
   // PHILOSOPHY-NOTE-NO-SEPARATOR (b182-6): "Philosophy opens The Indians reached…first; no free advance.."
   const note = pick.id === 'philosophy' ? game?.philosophyFirstNote() : null;
   if (note) return line(`${head}: ${note.replace(/\.+$/, '')}.`, { link: techLink });
-  return line(`${head} opens ${pick.unlocks.replace(/ \/ /g, ', ')}.`, { link: techLink });
+  return line(`${head} opens ${opens(pick).join(', ')}.`, { link: techLink });
 }

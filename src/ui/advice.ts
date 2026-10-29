@@ -23,7 +23,16 @@ export function productionAdvice(app: App, city: City): Advice[] {
   const g = app.game;
   if (!g) return [];
   const out: Advice[] = [];
-  const pick = app.suggestProduction(city, true);
+  // ADVICE-NEVER-FINISHES (b227 #9/#10): no adviser recommends a build that never completes.
+  const fin = (id: string) => {
+    try {
+      return g.buildWouldFinish(city, id);
+    } catch {
+      return true;
+    }
+  };
+  const sug = app.suggestProduction(city, true);
+  const pick = sug && fin(sug) ? sug : null;
   const unit = pick ? UNIT_TYPES.find((u) => u.id === pick) : undefined;
   const pid = g.config.playerCivId;
   const defenders = g.units.filter((u) => {
@@ -43,7 +52,7 @@ export function productionAdvice(app: App, city: City): Advice[] {
     const best = UNIT_TYPES.filter((t) => t.domain === 'land' && t.role === 'military')
       .filter((t) => {
         try {
-          return g.cityCanProduce(city, t.id) && !g.worldProductionBlock(city, t.id);
+          return g.cityCanProduce(city, t.id) && !g.worldProductionBlock(city, t.id) && fin(t.id);
         } catch {
           return false;
         }

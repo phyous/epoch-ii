@@ -106,7 +106,7 @@ import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
-import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount, unitPlural } from '../game/plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount, unitPlural, isPluralName } from '../game/plural';
 import { eraName } from '../game/techFlavor';
 import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
@@ -5553,7 +5553,12 @@ export class App {
         // SIZE1-STARVING-FALSE: a size-1 city with no Settlers to disband cannot starve — it
         // only cannot grow (as Auto-assign and the city screen say), told once, not each turn.
         const stalled = !foodUnit && c.size <= 1;
-        const head = stalled ? `${c.name} cannot grow (${net} food/turn)` : `${c.name} is starving (${net} food/turn)`;
+        // RAVENNA-GREW-AND-STARVES (b227 #2): a city that just grew into a size it cannot feed
+        // says so, instead of "grew to size 9" beside a bare "is starving" on the same turn.
+        const grew = !stalled && g.grewTo?.get(c.id) === c.size && c.size > 1;
+        const head = stalled
+          ? `${c.name} cannot grow (${net} food/turn)`
+          : `${c.name} is starving (${net} food/turn)${grew ? ` since it grew to size ${c.size}` : ''}`;
         // STARVE-WARN-SIZE1-NEVER-SHRINKS: the engine only shrinks a city above size 1
         // (a size-1 city's granary just stays empty), so it is said once the box is empty.
         // Look-ahead like the treasury warning: up to 5 turns out.
@@ -5577,7 +5582,9 @@ export class App {
         const tail = foodUnit
           ? `${foodWho} will be disbanded ${when}`
           : c.size > 1
-            ? `it will shrink ${when}`
+            ? grew
+              ? `it will shrink back to size ${c.size - 1} ${when}`
+              : `it will shrink ${when}`
             : 'at size 1 it does not shrink';
         const fed = g.bestLayoutFood(c) >= 0;
         let cause = '';
@@ -5614,7 +5621,7 @@ export class App {
           const dirs = [...new Set(w.map((x) => x.dir))];
           const dirList = dirs.length > 1 ? `${dirs.slice(0, -1).join(', ')} and ${dirs[dirs.length - 1]}` : dirs[0];
           // FOREIGN-UNIT-STARVES-CITY (b221): name the unit types too ("Chinese units (Warrior, Engineers)").
-          const types = [...new Set(w.map((x) => x.typed.replace(x.unit.replace(/ unit$/, ''), '').trim()).filter((t) => t && t !== 'unit'))];
+          const types = [...new Set(w.map((x) => x.typed.replace(x.unit.replace(/ unit$/, ''), '').replace(/ unit$/, '').trim()).filter((t) => t && t !== 'unit'))];
           const whoMany = (w.every((x) => x.unit === first.unit) ? unitPlural(first.unit.replace(/^An? /, '')) : 'foreign units') + (types.length ? ` (${types.join(', ')})` : '');
           let by_ =
             w.length === 1
@@ -6325,6 +6332,12 @@ export class App {
     }
     // REPORT-VS-LOG (b219): every line the report shows is in the Log for this turn too
     // (standing warnings and the Idle line were report-only), once, never as next turn's news.
+    // BOUGHT-AND-BUILT (b227 #7): "Bought: Marketplace in Neapolis, ready at turn end" beside
+    // "Neapolis built Marketplace." told the same thing twice; the built line says it.
+    for (let i = picks.length - 1; i >= 0; i--) {
+      const m = /^Bought: (.+) in (.+), ready at turn end \(\d+ gold\)\.$/.exec(picks[i]!.text);
+      if (m && picks.some((p) => p.text === `${m[2]} built ${m[1]}.` || p.text.startsWith(`${m[2]} built ${m[1]} `))) picks.splice(i, 1);
+    }
     {
       const logged = coerceArrayProp<GameLogEntry>(g, 'logEntries');
       const t = g.logTurn();
@@ -6351,6 +6364,9 @@ export class App {
         const cityAt = p.cityId === undefined && p.x !== undefined ? g.cityAt(p.x, p.y!) : undefined;
         this.notifs.push({
           id: `t${g.turn}-${text.slice(0, 60)}`,
+          // REPORT-TOAST-DUPLICATE (b227 #7): the same line was on screen twice (report and
+          // stack). It joins the stack hidden while the report shows it, and stays there after.
+          fromReport: true,
           kind: p.kind === 'warn' && /starv|famine/i.test(text) ? 'food' : notifKindFor(text, p.kind),
           text,
           x: p.x,
@@ -7590,6 +7606,11 @@ export class App {
     return b.effect || '';
   }
 
+  /** The advisers' production picks for a city (b227: also read by tests). */
+  productionAdviceFor(city: City): { id: string; adviser: string; why: string }[] {
+    return productionAdvice(this, city);
+  }
+
   zeroShieldReason(city: City): string {
     const g = this.game;
     if (!g) return '';
@@ -8458,9 +8479,9 @@ export class App {
       if (selCity && selCity.civId === pid) {
         summaryHtml = `<span class="act-sum-main"><strong>${selCity.name}</strong><span class="act-sum-stats">Size ${selCity.size} · ${
           selCity.production
-            ? UNIT_TYPES.find((t) => t.id === selCity.production)?.name ??
+            ? (UNIT_TYPES.find((t) => t.id === selCity.production)?.name ??
               BUILDINGS.find((b) => b.id === selCity.production)?.name ??
-              selCity.production
+              selCity.production) + this.boughtSuffix(selCity)
             : 'Idle'
         }</span></span>`;
         html += btn('view-city', 'Open City', glyph('city'), { cls: 'primary' });
@@ -8678,6 +8699,16 @@ export class App {
    * and the compact icon buttons are otherwise ambiguous; `title` moves to `data-tip` so the
    * browser tip does not double up (aria-label keeps the accessible name).
    */
+  /**
+   * HUD-CARD-BOUGHT-AS-BUILT (b227 #5): right after buying, "Size 3 · Marketplace" read as if
+   * the city had one. A purchase is said for what it is until it completes at turn end.
+   */
+  boughtSuffix(c: City): string {
+    const g = this.game;
+    if (!g || !c.production || c.boughtTurn !== g.turn) return '';
+    return ' (bought, ready at turn end)';
+  }
+
   installHudTips(): void {
     // Scoped to the button row: stat wells keep their native `title` (full research name etc.).
     const hud = this.root.querySelector<HTMLElement>('[data-testid="hud-drawer"]');
@@ -9254,19 +9285,45 @@ export class App {
    * winter (what changed, how much of it is ours, what to do about it). One OK button;
    * Enter / Esc / a click outside close it.
    */
+  worldEventWait: number | null = null;
+  /** b227 #6: a window, picker, popup or another card is on screen (the climate card waits). */
+  worldEventBlocked(): boolean {
+    const vis = (el: Element | null) => !!el && el.isConnected && !el.classList.contains('hidden') && (el as HTMLElement).getClientRects().length > 0;
+    if (vis(this.root.querySelector('[data-testid="overlay"]'))) return true;
+    if ([...this.root.querySelectorAll('.confirm-layer')].some((l) => vis(l) && (l as HTMLElement).dataset.testid !== 'world-event-card')) return true;
+    return false;
+  }
+
   showWorldEventCard(): void {
     const g = this.game;
     const ev = g?.pendingWorldEvent;
     if (!g || !ev) return;
+    // WARMING-OVER-ADVISOR (b227 #6): the card waits its turn. Shown while the Science
+    // Advisor's picker (or another window or card) is up, it stacked on top of it; it now
+    // queues until that closes.
+    if (this.worldEventBlocked()) {
+      if (this.worldEventWait === null) {
+        this.worldEventWait = window.setInterval(() => {
+          if (this.game !== g || !g.pendingWorldEvent) { window.clearInterval(this.worldEventWait!); this.worldEventWait = null; return; }
+          if (this.worldEventBlocked()) return;
+          window.clearInterval(this.worldEventWait!);
+          this.worldEventWait = null;
+          this.showWorldEventCard();
+        }, 250);
+      }
+      return;
+    }
     g.pendingWorldEvent = null;
     const id = 'world-event-card';
     this.root.querySelector(`[data-testid="${id}"]`)?.remove();
     const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    // WARMING-ZERO-FLOODED (b227 #6): only what happened is listed ("0 coastal tiles flooded" was noise).
+    const warmed = [ev.desert ? `${plural(ev.desert, 'fertile tile')} turned to desert or swamp` : '', ev.flooded ? `${plural(ev.flooded, 'coastal tile')} flooded` : ''].filter(Boolean);
     const near = ev.nearPlayer > 0 ? ` ${ev.nearPlayer === 1 ? 'One of them is' : `${ev.nearPlayer} of them are`} in your cities' land.` : '';
     const title = ev.kind === 'warming' ? "Climate Scientists' Report" : 'Nuclear Winter';
     const summary =
       ev.kind === 'warming'
-        ? `Global warming has struck: ${plural(ev.desert ?? 0, 'fertile tile')} turned to desert or swamp and ${plural(ev.flooded ?? 0, 'coastal tile')} flooded.${near}`
+        ? warmed.length ? `Global warming has struck: ${warmed.join(' and ')}.${near}` : 'Global warming has struck, but no land changed this time.'
         : `Fallout darkens the skies: ${plural(ev.cooled ?? 0, 'land tile')} froze.${near}`;
     const hint =
       ev.kind === 'warming'
@@ -9678,7 +9735,7 @@ export class App {
               <span class="uc-port uc-port--city" aria-hidden="true"><span class="uc-size" style="--civ:${cdef.color}">${selCity.size}</span></span>
               <div class="uc-main">
                 <div class="uc-titlerow"><h3 class="uc-name" data-testid="unit-name">${escAttr(selCity.name)}</h3></div>
-                <p class="uc-line" data-testid="orders-city-prod">Size ${selCity.size} · ${productionDisplayName(selCity.production)}</p>
+                <p class="uc-line" data-testid="orders-city-prod">Size ${selCity.size} · ${productionDisplayName(selCity.production)}${this.boughtSuffix(selCity)}</p>
                 <p class="uc-line uc-line-muted" data-testid="selection-gov">${governmentLabel(civ)}${civ.anarchyTurns ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}` : ''}</p>
               </div>
             </div>`;
@@ -15128,7 +15185,8 @@ export class App {
     const war = barb || (!!me && !!them && areAtWar(me, them));
     // FOREIGN-UNIT-STARVES-CITY (b221): the starvation warning names the unit type too.
     const tn = typed ? g.getUnitType(u.typeId)?.name : undefined;
-    return aOrAn(`${war && !barb ? 'enemy ' : ''}${adj} ${tn ?? 'unit'}`, true);
+    // PLURAL-UNIT-ARTICLE (b227 #7): "a Chinese Engineers" — a plural-named unit takes 'unit'.
+    return aOrAn(`${war && !barb ? 'enemy ' : ''}${adj} ${tn ? (isPluralName(tn) ? `${tn} unit` : tn) : 'unit'}`, true);
   }
 
   /** Close the current modal and return to the map. */

@@ -1,4 +1,4 @@
-import { TECH_CATEGORY_LABEL } from './tech';
+import { TECH_CATEGORY_LABEL, techUnlockList } from './tech';
 /**
  * Civilopedia — read-only encyclopedia entries from game data (original text only).
  */
@@ -184,12 +184,12 @@ function techEntry(t: TechDef): PediaEntry {
     id: t.id,
     category: 'techs',
     name: t.name,
-    blurb: `${t.category ? `${TECH_CATEGORY_LABEL[t.category]!.label} · ` : ''}${t.era} · base ${t.cost} beakers · ${t.unlocks}`,
+    blurb: `${t.category ? `${TECH_CATEGORY_LABEL[t.category]!.label} · ` : ''}${t.era} · base ${t.cost} beakers · ${techUnlockList(t.id).join(' / ') || t.unlocks}`,
     lines: [
       t.category ? `Category: ${TECH_CATEGORY_LABEL[t.category]!.label}` : '',
       `Era: ${t.era}`,
       `Base research cost: ${t.cost} beakers (scaled in-game by map size, difficulty, and techs known)`,
-      `Unlocks: ${t.unlocks}`,
+      `Unlocks: ${techUnlockList(t.id).join(' / ') || t.unlocks}`,
       prereq,
       ...(allows.length ? [`Allows: ${refList(allows)}`] : []),
       ...(leads.length ? [`Leads to: ${refList(leads)}`] : []),

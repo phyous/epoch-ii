@@ -71,7 +71,7 @@ function defenderChoice(game: Game, city: City): { candidates: number; best: str
     .map((id) => game.getUnitType(id))
     .filter((t) => t.domain === 'land' && game.isCityDefender({ typeId: t.id, embarkedOn: null } as unknown as Unit))
     .sort((a, b) => b.defense - a.defense || a.cost - b.cost);
-  const best = candidates.find((t) => !game.unitSupportWarning(city, t.id));
+  const best = candidates.find((t) => !game.unitSupportWarning(city, t.id) && game.buildWouldFinish(city, t.id));
   if (!best) return { candidates: candidates.length, best: null };
   const name = nounFor(1, best.name);
   // "Mech. Infantry", but "unit of Alpine Troops" (UNIT-PLURAL-GRAMMAR).

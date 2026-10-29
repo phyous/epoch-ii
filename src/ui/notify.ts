@@ -27,6 +27,8 @@ export interface Notif {
   newsTurn?: number;
   /** What a tap does when there is no place to jump to (e.g. a new advance opens the tech tree). */
   onOpen?: () => void;
+  /** b227 #7: mirrors a line of the turn report; hidden while that report is on screen. */
+  fromReport?: boolean;
 }
 
 export interface NotifHost {
@@ -171,7 +173,7 @@ export class Notifications {
     const jump = n.x !== undefined || n.cityId !== undefined || !!n.onOpen;
     const important = isImportantNotif(n.text);
     const shown = important && this.host.isCompact() ? shortNotifText(n.text) ?? n.text : n.text;
-    return `<li class="notif-item notif--${n.kind}${n.unread ? ' is-unread' : ''}${important ? ' is-important' : ''}${unfold ? ' unfold' : ''}" data-notif="${esc(n.id)}" data-testid="notif">
+    return `<li class="notif-item notif--${n.kind}${n.unread ? ' is-unread' : ''}${important ? ' is-important' : ''}${unfold ? ' unfold' : ''}${n.fromReport ? ' is-report' : ''}" data-notif="${esc(n.id)}" data-testid="notif">
       <button type="button" class="notif" data-notif-open="${esc(n.id)}" title="${esc(n.text)}${jump ? ' — show' : ''}" aria-label="${esc(n.text)}">
         <span class="notif-ico" aria-hidden="true">${this.icon(n)}</span>
         <span class="notif-text" data-testid="notif-text">${esc(shown)}</span>
