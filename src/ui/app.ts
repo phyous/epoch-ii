@@ -9290,7 +9290,6 @@ export class App {
   worldEventBlocked(): boolean {
     const vis = (el: Element | null) => !!el && el.isConnected && !el.classList.contains('hidden') && (el as HTMLElement).getClientRects().length > 0;
     if (vis(this.root.querySelector('[data-testid="overlay"]'))) return true;
-    if (vis(this.root.querySelector('[data-testid="advisor-popup"]'))) return true;
     if ([...this.root.querySelectorAll('.confirm-layer')].some((l) => vis(l) && (l as HTMLElement).dataset.testid !== 'world-event-card')) return true;
     return false;
   }
