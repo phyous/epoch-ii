@@ -584,9 +584,12 @@ export class Moments {
         state.timer = window.setTimeout(advance, auto);
       };
       arm();
+      // ENDTURN-NOW-STALL (b230): a pointer left resting on a brief card paused it for good, so
+      // the discovery picker, production prompts and turn report queued behind it never came
+      // (QA: T372 'No research', no popup). Hover now only holds the card a few seconds longer.
       layer.onpointerenter = () => {
         if (state.timer !== null) window.clearTimeout(state.timer);
-        state.timer = null;
+        state.timer = window.setTimeout(advance, auto + 4000);
       };
       layer.onpointerleave = arm;
     } else {

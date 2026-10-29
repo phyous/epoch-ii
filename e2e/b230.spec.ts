@@ -363,3 +363,22 @@ for (const at of ['after1', 'after2'] as const) test(`b230 SAVENAME-TRIPLECLICK-
     await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
   }
 });
+
+test('b230 ENDTURN-NOW-STALL: after Menu > End Turn Now, a pointer resting on a brief card does not stall the discovery picker', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.addInitScript(() => { (window as any).__epochMoments = 'full'; });
+  await loadExport(page, fx('b184-16-end.export.json.gz'), 375, (d) => { d.civs.find((c: any) => c.id === 6).researchProgress = 9999; });
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+  await page.waitForTimeout(1000);
+  await page.getByTestId('btn-menu').click();
+  const item = page.getByTestId('menu-endturn-now');
+  const b = (await item.boundingBox())!;
+  await item.click();
+  await page.waitForFunction(() => (window as any).__epochGame.turn === 376, null, { timeout: 30_000 });
+  // QA's hand rests near where End Turn Now was: the pointer moves a pixel over the brief card.
+  await page.waitForSelector('[data-testid="moment-layer"].mo-k-rival-wonder', { timeout: 10_000 });
+  const card = await page.evaluate(() => { const l = document.querySelector('[data-testid="moment-layer"]') as HTMLElement; const c = (l.querySelector('[class*="card"], [class*="sheet"], .mo-body') as HTMLElement) ?? l; const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, pe: getComputedStyle(l).pointerEvents, cls: c.className }; });
+  await page.mouse.move(card.x, card.y);
+  await page.mouse.move(card.x + 1, card.y + 1);
+  await expect(page.locator('[data-testid="moment-layer"].mo-k-tech')).toBeVisible({ timeout: 15_000 });
+});
