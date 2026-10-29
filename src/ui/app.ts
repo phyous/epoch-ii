@@ -2332,6 +2332,7 @@ export class App {
 
   /** DISBAND-CONFIRM-TIMEOUT: 'Confirm? (Ns)' while Disband is armed. */
   disbandArmLabel(): string {
+    if (performance.now() >= this.disbandArmUntil) return 'Confirm?';
     const left = Math.max(1, Math.ceil((this.disbandArmUntil - performance.now()) / 1000));
     return `Confirm? (${left}s)`;
   }
@@ -2365,6 +2366,24 @@ export class App {
       if (armed) b.style.setProperty('--arm-left', String(Math.max(0, (this.disbandArmUntil - performance.now()) / DISBAND_ARM_MS)));
       else b.style.removeProperty('--arm-left');
     });
+  }
+
+  /** DISBAND-CONFIRM-ONE-CLICK (b226): the pointer is resting on the armed Confirm button. */
+  disbandConfirmHovered(): boolean {
+    if (this.disbandArmedId === null) return false;
+    return [...this.root.querySelectorAll<HTMLElement>(`[data-armed-for="${this.disbandArmedId}"]`)].some((b) => b.isConnected && b.matches(':hover'));
+  }
+
+  /** DISBAND-CONFIRM-ONE-CLICK (b226): the arm never lapses under a pointer resting on Confirm
+   *  (a player who reads the button, or a screenshot-paced click, then clicks it once); the
+   *  countdown runs out to a plain 'Confirm?' that waits until the pointer leaves. */
+  lapseDisbandArm(): void {
+    if (this.disbandConfirmHovered()) {
+      this.disbandArmTimer = window.setTimeout(() => this.lapseDisbandArm(), 250);
+      this.syncDisbandCountdown();
+      return;
+    }
+    this.expireDisbandArm();
   }
 
   /** The Disband arm lapsed: revert the button (and a sheet opened just for it) and say so. */
@@ -7156,7 +7175,7 @@ export class App {
           // ('Confirm? (8s)'); when it lapses the button reverts and a toast says so.
           this.clearDisbandArmTimers();
           this.disbandArmUntil = performance.now() + DISBAND_ARM_MS;
-          this.disbandArmTimer = window.setTimeout(() => this.expireDisbandArm(), DISBAND_ARM_MS);
+          this.disbandArmTimer = window.setTimeout(() => this.lapseDisbandArm(), DISBAND_ARM_MS);
           this.disbandArmTick = window.setInterval(() => this.syncDisbandCountdown(), 250);
           this.renderActionBar();
           this.syncDisbandCountdown();
