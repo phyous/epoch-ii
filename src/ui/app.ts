@@ -5528,7 +5528,11 @@ export class App {
     let coinage = 0;
     for (const c of g.cities) {
       if (c.civId !== civ.id || isInDisorder(c)) continue;
-      const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
+      // HUD-VS-TURNEND (b230 T396): End Turn moves citizens off a starving layout before it
+      // counts taxes, so the forecast uses that layout too (QA: +4 shown, the taxman undone).
+      let fix: ReturnType<typeof g.pendingLayoutFix> = null;
+      try { fix = g.pendingLayoutFix(c); } catch { fix = null; }
+      const y = calcCityYield(fix ? fix.trial : c, g.map, civ, g.capitalDistance(c), g.cities);
       income += Math.max(0, y.gold);
       if (c.production && BUILDINGS.find((b) => b.id === c.production)?.coinage) coinage += Math.max(0, y.shields);
     }

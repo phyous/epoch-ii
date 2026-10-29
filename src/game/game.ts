@@ -7777,8 +7777,8 @@ export class Game {
   }
 
   private governCityLayout(city: City, known?: CityYield): boolean;
-  private governCityLayout(city: City, known: CityYield | undefined, dryRun: true): false | { fixesFood: boolean; cost: string };
-  private governCityLayout(city: City, known?: CityYield, dryRun = false): boolean | { fixesFood: boolean; cost: string } {
+  private governCityLayout(city: City, known: CityYield | undefined, dryRun: true): false | { fixesFood: boolean; cost: string; trial: City };
+  private governCityLayout(city: City, known?: CityYield, dryRun = false): boolean | { fixesFood: boolean; cost: string; trial: City } {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian || !this.map || !(city.size > 0)) return false;
     ensureWorkedTiles(city, this.map);
@@ -7820,7 +7820,7 @@ export class Game {
     const fixesFood = cur.food < 0 && (next.food >= 0 || (shrinks(cur) && !shrinks(next)));
     const fixesShields = curShields < 0 && (next.shields ?? 0) >= 0 && next.food >= Math.min(0, cur.food);
     if (!fixesFood && !fixesShields) return false;
-    if (dryRun) return { fixesFood, cost: this.layoutChangeCost(city, trial) };
+    if (dryRun) return { fixesFood, cost: this.layoutChangeCost(city, trial), trial };
     const cost = city.civId === this.config.playerCivId ? this.layoutChangeCost(city, trial) : '';
     city.worked = trial.worked;
     city.specialists = trial.specialists;
@@ -7854,7 +7854,7 @@ export class Game {
   }
 
   /** STARVE-FIX-UNDOES-TAXMAN (b230): the change End Turn will make to this layout, or null. */
-  pendingLayoutFix(city: City): { fixesFood: boolean; cost: string } | null {
+  pendingLayoutFix(city: City): { fixesFood: boolean; cost: string; trial: City } | null {
     const r = this.governCityLayout(city, undefined, true);
     return typeof r === 'object' ? r : null;
   }
@@ -7923,7 +7923,7 @@ export class Game {
    * Deduct per-turn building maintenance. If the treasury would go negative,
    * sell improvements (Civ II style) until it is solvent, then floor at 0.
    */
-  applyBuildingMaintenance(civ: CivState): void {
+  applyBuildingMaintenance(civ: CivState, income = 0): void {
     // Civ II: no upkeep during Anarchy; Creed pays none for temples, colosseums, cathedrals.
     const cost = civBuildingMaintenance(this.cities, civ.id, civ);
     if (cost <= 0) return;
@@ -7946,7 +7946,9 @@ export class Game {
       civ.gold += refund;
       const name = BUILDINGS.find((b) => b.id === pick.id)?.name ?? pick.id;
       // b229: say how to stop it (QA: one Merchant warning, then a Temple was gone).
-      const msg = `Treasury empty! ${pick.city.name} sold its ${name} for ${refund} gold. Upkeep is ${cost} gold a turn: raise taxes (Tax Rates) or sell a building yourself to choose which goes.`;
+      // HUD-VS-TURNEND (b230): the same net figure as the HUD (income minus upkeep), not the gross upkeep alone.
+      const net = income - cost;
+      const msg = `Treasury empty! ${pick.city.name} sold its ${name} for ${refund} gold. Upkeep is ${cost} gold a turn against ${income} gold of taxes (${net >= 0 ? '+' : ''}${net} a turn): raise taxes (Tax Rates) or sell a building yourself to choose which goes.`;
       if (civ.id === this.config.playerCivId) this.log(msg, 'city', pick.city);
       else this.logQuiet(msg, 'city', pick.city);
     }
@@ -8249,7 +8251,7 @@ export class Game {
       gold += Math.max(0, yld.gold);
     }
     civ.gold += gold;
-    this.applyBuildingMaintenance(civ);
+    this.applyBuildingMaintenance(civ, gold);
     if (!restored) this.checkGovernmentCollapse(civ);
     // Goal set but nothing picked (e.g. goal chosen while idle): start its next step.
     if (!civ.researching && civ.researchGoal) advanceResearchGoal(civ);

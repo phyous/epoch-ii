@@ -433,7 +433,7 @@ test('b230 STARVE-FIX-UNDOES-TAXMAN: a starving layout is flagged on the city sc
     const c = g.cities.find((x: any) => x.name === 'Babylon');
     c.worked = c.worked.slice(0, 4);
     c.specialists = { entertainer: 0, taxman: c.size - 4, scientist: 0 };
-    c.food = 20;
+    c.food = 0;
     g.selectedCityId = c.id; a.showCity();
   });
   const warn = page.getByTestId('city-layout-warn');
@@ -443,4 +443,25 @@ test('b230 STARVE-FIX-UNDOES-TAXMAN: a starving layout is flagged on the city sc
   await endTurn(page);
   const logs = await logTexts(page);
   expect(logs.find((l) => Number(l.split('|')[0]) >= 400 && l.includes('Babylon: citizens moved to avoid starvation'))).toMatch(/\(.*taxm[ae]n put to work on the land: -\d+ gold.*\)\.$/);
+});
+
+test('b230 HUD-VS-TURNEND: with a starving taxman layout the HUD forecast is what End Turn really pays', async ({ page }) => {
+  await load(page, fx('b184-17-end.export.json.gz'), 400);
+  const r0 = await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game;
+    const c = g.cities.find((x: any) => x.name === 'Babylon');
+    // QA T395: one tile freed for a taxman; food goes negative but the box holds many turns.
+    c.worked = c.worked.slice(0, c.worked.length - 2);
+    c.specialists = { entertainer: 0, taxman: (c.specialists?.taxman ?? 0) + 2, scientist: 0 };
+    c.food = 40;
+    g.playerCiv.gold = 300;
+    a.updateHUD?.(); a.syncHudGold?.();
+    (window as any).__dbg = { ng: a.netGold(), fix: g.pendingLayoutFix ? !!g.pendingLayoutFix(c) : null };
+    const net = Number((document.querySelector('[data-testid="hud-gold-net"]') as HTMLElement).innerText.replace(/\u2212/g, '-').replace(/[^\d+-]/g, ''));
+    return { dbg: JSON.stringify((window as any).__dbg), net, gold: g.playerCiv.gold, food: g.cityFood ? g.cityFood(c) : null, sp: JSON.stringify(c.specialists) };
+  });
+  expect(r0.food).toBeLessThan(0);
+  await endTurn(page);
+  const r1 = await page.evaluate(() => { const g = (window as any).__epochGame; const c = g.cities.find((x: any) => x.name === 'Babylon'); return { gold: g.playerCiv.gold, sp: JSON.stringify(c.specialists) }; });
+  expect(r1.gold - r0.gold, r0.dbg).toBe(r0.net);
 });
