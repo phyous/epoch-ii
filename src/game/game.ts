@@ -1618,6 +1618,9 @@ export class Game {
     }
     // Wonders are world news (Civ II announces every completed wonder).
     if (kind === 'city' && /^The .+ completed .+ in .+\.$/.test(text)) return true;
+    // SHRINK-FOG (b225): a rival city seen losing population (size N → M) is visible news
+    // without an embassy too.
+    if (kind === 'city' && e.seen === true && /\(size \d+ → \d+\)/.test(text)) return true;
     if (Game.CITY_LOG.test(text) || kind === 'city') return others.length > 0 && others.every(embassy);
     if (kind === 'tech') return others.length > 0 && others.every(embassy);
     // A rival's government (anarchy, order restored): Civ II reports it through an embassy.

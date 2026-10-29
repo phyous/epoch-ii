@@ -533,10 +533,16 @@ export function bumpSaveName(name: string, taken: (n: string) => boolean): strin
   }
   return `${stem}-${Date.now() % 100000}`.slice(0, 48);
 }
-function suggestedSaveName(app: App): string {
+export function suggestedSaveName(app: App): string {
+  // SAVE-DEFAULT-NAME-TAKEN (b225): with no last name the '<Civ> <year>' default goes through
+  // the same bump-until-free step, so it never prefills an existing save's name.
+  const taken = (n: string) => !!namedSaveFor(app, n);
   const last = lastSaveNameFor(app);
-  if (!last) return defaultSaveName(app);
-  return bumpSaveName(last, (n) => !!namedSaveFor(app, n));
+  if (!last) {
+    const def = defaultSaveName(app);
+    return taken(def) ? bumpSaveName(def, taken) : def;
+  }
+  return bumpSaveName(last, taken);
 }
 /** SAVE-STORAGE-FULL: the last failed save's message, shown under the name field. */
 let saveErrorLive: string | null = null;

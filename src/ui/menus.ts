@@ -114,7 +114,13 @@ export function renderMenuPanel(app: App): void {
 export function toggleMenuPanel(app: App): void {
   const panel = app.root.querySelector('[data-testid="menu-panel"]') as HTMLElement | null;
   if (!panel) return;
-  if (!panel.hidden) {
+  // HAMBURGER-FIRST-CLICK-DEAD (b225): only a menu the player can see is closed by ☰. A panel
+  // left un-hidden by a path that never said so (aria-expanded false, no box, or covered by
+  // a window that just closed) used to take the first click just to close it.
+  const btn = app.root.querySelector('[data-testid="btn-menu"]');
+  const r = panel.getBoundingClientRect();
+  const seen = !panel.hidden && btn?.getAttribute('aria-expanded') === 'true' && r.width > 0 && r.height > 0 && getComputedStyle(panel).visibility !== 'hidden';
+  if (seen) {
     closeMenuPanel(app);
     return;
   }
