@@ -106,7 +106,7 @@ import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
-import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount } from '../game/plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount, unitPlural } from '../game/plural';
 import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, commodityKnown, routesOf } from '../game/trade';
@@ -5614,7 +5614,7 @@ export class App {
           const dirList = dirs.length > 1 ? `${dirs.slice(0, -1).join(', ')} and ${dirs[dirs.length - 1]}` : dirs[0];
           // FOREIGN-UNIT-STARVES-CITY (b221): name the unit types too ("Chinese units (Warrior, Engineers)").
           const types = [...new Set(w.map((x) => x.typed.replace(x.unit.replace(/ unit$/, ''), '').trim()).filter((t) => t && t !== 'unit'))];
-          const whoMany = (w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units') + (types.length ? ` (${types.join(', ')})` : '');
+          const whoMany = (w.every((x) => x.unit === first.unit) ? unitPlural(first.unit.replace(/^An? /, '')) : 'foreign units') + (types.length ? ` (${types.join(', ')})` : '');
           let by_ =
             w.length === 1
               ? `its ${first.terrain} tile to the ${first.dir} is blocked by ${lower(first.typed)}`

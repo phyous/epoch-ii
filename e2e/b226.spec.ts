@@ -128,3 +128,16 @@ test('b226 #5: an armed "Overwrite?" in the Save dialog has a Cancel, and a clic
   await expect(btn).toHaveText('Overwrite?');
   expect(await turnOf()).toBe(before);
 });
+
+test('b226 #6: a support disband of Engineers reads "one of its Engineers … 2 Engineers left" (no "one Engineers", no "Engineerss")', async ({ page }) => {
+  await load703(page);
+  const text = await page.evaluate(() => {
+    const g = (window as any).__epochGame; const pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.name === 'Rome');
+    const us = [0, 1, 2].map(() => { const u = g.spawnUnit(pid, 'engineers', c.x, c.y); u.homeCityId = c.id; return u; });
+    g.disbandForSupport(us[0], c, 'shields');
+    return String(g.logEntries[g.logEntries.length - 1].text);
+  });
+  expect(text).toContain('Rome cannot support one of its Engineers — unit disbanded; 2 Engineers left.');
+  expect(text).not.toMatch(/Engineerss|one Engineers/);
+});

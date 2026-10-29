@@ -254,7 +254,7 @@ import {
   syncEraMusic,
   playEraBed,
 } from './sound';
-import { plural, nounFor, aOrAn, wasWere, hasHave, unitPlural, unitCount } from './plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave, unitPlural, unitCount, oneOf } from './plural';
 
 
 const JOB_LABEL: Record<TerrainJob, string> = {
@@ -7834,7 +7834,7 @@ export class Game {
     // DISBAND-MSG-SAME-TYPE (b208): with more of that type still supported, say one went and how
     // many stay, so the Archers still in Neapolis do not read as the one disbanded.
     const left = this.units.filter((o) => o.homeCityId === city.id && o.civId === u.civId && o.typeId === u.typeId).length;
-    const who = left > 0 ? `one ${name}` : name;
+    const who = left > 0 ? oneOf(name) : name;
     // NEAPOLIS-UPKEEP-WORDING (b220): "(2 more stays)" read oddly; say how many are left.
     const rest = `; ${unitCount(Math.max(0, left), name)} left`;
     let sd = supportDisbandTurn.get(this);
