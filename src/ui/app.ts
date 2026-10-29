@@ -11582,9 +11582,11 @@ export class App {
     overlay.querySelectorAll('[data-queue-del]').forEach((b) =>
       b.addEventListener('click', () => {
         const q = Array.isArray(city.queue) ? city.queue : [];
-        q.splice(Number((b as HTMLElement).dataset.queueDel), 1);
+        const [gone] = q.splice(Number((b as HTMLElement).dataset.queueDel), 1);
         city.queue = q;
         this.showCityKeepScroll();
+        // QUEUE-ADD-DROPPED (b229): a removal is said, so a stray tap on × is not a silent loss.
+        if (gone) this.showToast(`Removed ${UNIT_TYPES.find((u) => u.id === gone)?.name ?? BUILDINGS.find((x) => x.id === gone)?.name ?? gone} from the queue.`);
       })
     );
     overlay.querySelectorAll('[data-queue-up]').forEach((b) =>

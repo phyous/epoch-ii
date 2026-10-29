@@ -1,0 +1,51 @@
+/**
+ * b229 QA: b184 (Babylonians T40) and pr194 (Romans T746 / T760 / T767).
+ */
+import { test, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { loadExport } from './b204-helpers';
+
+const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url));
+const B184 = () => fx('b184-1-t40.export.json.gz');
+const load = async (page: Page, buf: Buffer = B184(), turn = 40) => {
+  test.setTimeout(150_000);
+  await loadExport(page, buf, turn);
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+};
+const endTurn = async (page: Page) => {
+  const t0 = await page.evaluate(() => { const a = (window as any).__epochApp; a.hideOverlay?.(); a.doEndTurnNow(); return a.game.turn as number; });
+  for (let k = 0; k < 80 && (await page.evaluate(() => (window as any).__epochGame.turn)) <= t0; k++) {
+    await page.evaluate(() => {
+      const b = document.querySelector('[data-testid="overlay"]:not(.hidden) [data-prod-id], [data-testid="overlay"]:not(.hidden) .prod-item') as HTMLElement | null;
+      if (b) b.click(); else if (!document.querySelector('[data-testid="turn-report"]:not(.hidden)')) (window as any).__epochApp.hideOverlay?.();
+    });
+    await page.waitForTimeout(250);
+  }
+  await page.waitForTimeout(1500);
+};
+const logTexts = (page: Page) => page.evaluate(() => ((window as any).__epochGame.logEntries ?? []).map((l: any) => `${l.turn}|${l.text}`) as string[]);
+
+test('b229 TOP: a queued item the city can no longer build is not dropped silently; the city screen queue (+) survives Repeat', async ({ page }) => {
+  await load(page);
+  // The QA flow: Warrior on Repeat about to finish, + Settler from the city screen.
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const c = g.cities.find((x: any) => x.name === 'Babylon');
+    c.production = 'warrior'; c.shields = 10; c.queue = []; c.autoProd = 'repeat'; c.lastBuilt = 'warrior';
+    a.openCityById(c.id);
+  });
+  if (!(await page.getByTestId('city-catalog').isVisible())) await page.getByTestId('btn-city-queue-add').click();
+  await page.getByTestId('prod-tabs').getByRole('button', { name: 'Units' }).click();
+  await page.getByTestId('enqueue-settler').click();
+  await page.getByTestId('enqueue-spearman').click();
+  await page.evaluate(() => {
+    // Spearman becomes unbuildable before it is reached (here: the advance is lost).
+    const g = (window as any).__epochGame; g.playerCiv.techs = g.playerCiv.techs.filter((t: string) => t !== 'bronze_working');
+    const c = g.cities.find((x: any) => x.name === 'Babylon'); c.queue = ['spearman', 'settler'];
+  });
+  await endTurn(page);
+  const r = await page.evaluate(() => { const c = (window as any).__epochGame.cities.find((x: any) => x.name === 'Babylon'); return { p: c.production, q: c.queue }; });
+  expect(r.p).toBe('settler');
+  const log = (await logTexts(page)).join('\n');
+  expect(log).toMatch(/Babylon skipped Spearman from the queue: needs Bronze Working\./);
+});
