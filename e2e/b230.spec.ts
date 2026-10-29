@@ -313,3 +313,32 @@ test('b230 PROD-ROW-PICK: in the city production list a click only highlights a 
   await expect.poll(() => page.evaluate(() => (window as any).__epochGame.cities.find((x: any) => x.name === 'Babylon').production)).toBe(id2);
 });
 
+test('b230 PALACE-INTERRUPTS: a palace reward earned on a discovery turn waits until the research picker is answered', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.addInitScript(() => { (window as any).__epochMoments = 'full'; });
+  await loadExport(page, fx('b184-12-end.export.json.gz'), 275);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game, civ = g.playerCiv;
+    a.hideOverlay?.();
+    civ.researchGoal = null;
+    civ.researchProgress = 100000;
+    const p = g.presentation ?? (g as any).presentation;
+    if (p?.palace) p.palace.granted = p.palace.granted.filter((k: string) => !k.startsWith('cities-'));
+  });
+  const t0 = await page.evaluate(() => (window as any).__epochGame.turn);
+  await page.evaluate(() => (window as any).__epochApp.doEndTurnNow());
+  await expect.poll(() => page.evaluate(() => (window as any).__epochGame.turn), { timeout: 30_000 }).toBeGreaterThan(t0);
+  const palaceUp = () => page.evaluate(() => /Improve your palace/.test(document.querySelector('[data-testid="moment-layer"]')?.textContent ?? ''));
+  let sawPicker = false;
+  for (let k = 0; k < 40 && !sawPicker; k++) {
+    if (await page.getByTestId('science-picker').isVisible().catch(() => false)) sawPicker = true;
+    else if (await palaceUp()) break;
+    else if (await page.getByTestId('moment-close').count()) await page.getByTestId('moment-close').first().click().catch(() => {});
+    await page.waitForTimeout(400);
+  }
+  expect(sawPicker, 'research picker came before the palace card').toBe(true);
+  expect(await palaceUp()).toBe(false);
+  await page.locator('[data-testid="science-picker"] [data-tech]').first().click();
+  await page.getByTestId('science-begin').click({ timeout: 2000 }).catch(() => {});
+  await expect.poll(palaceUp, { timeout: 15_000 }).toBe(true);
+});
