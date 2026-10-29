@@ -263,3 +263,12 @@ test('b230 BARB-NEAR-UNDEFENDED: a city with no defender and Barbarians 2 tiles 
   const w = await page.evaluate(() => (window as any).__epochApp.foresightWarnings().map((x: any) => x.text as string));
   expect(w.join(' | ')).toMatch(new RegExp(`${name} has no defender.*Barbarian`));
 });
+
+test('b230 R2 WARS-VS-BARBARIANS: with WARS 0 the Military advisor does not say "At war with" (Barbarians only)', async ({ page }) => {
+  await load(page, fx('b184-12-end.export.json.gz'), 275);
+  await page.evaluate(() => (window as any).__epochApp.showAdvisors('overview'));
+  await expect(page.getByTestId('kpi-wars')).toContainText('0');
+  const mil = page.getByTestId('advisor-military');
+  await expect(mil).toContainText('No wars with other civilizations (Barbarians are always hostile)');
+  await expect(mil).not.toContainText('At war with');
+});

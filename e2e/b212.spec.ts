@@ -90,7 +90,7 @@ test('LOG-TURN-SECTION-DROPPED: a full log trims oldest-first and never drops th
 test('MIL-ATTENTION-BARBARIANS: Military names the barbarians when they are the only war', async ({ page }) => {
   await loadExport(page, readFileSync('e2e/fixtures/qa176-end.export.json.gz'), 525);
   await page.evaluate(() => (window as unknown as W).__epochApp.showAdvisors());
-  await expect(page.getByText('At war with: only the Barbarians (no civilization)')).toBeVisible();
+  await expect(page.getByText('No wars with other civilizations (Barbarians are always hostile)')).toBeVisible();
   await expect(page.getByText(/without a garrison: Pompeii \(Barbarians are hostile\)\./)).toBeVisible();
 });
 

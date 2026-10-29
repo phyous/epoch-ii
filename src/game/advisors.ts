@@ -277,7 +277,8 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         tone: militaryUnits.length === 0 ? 'warn' : undefined,
       }),
       // MIL-ATTENTION-BARBARIANS (b212): a war with the barbarians alone is named, not "none".
-      line(`At war with: ${wars.map((id) => CIVS[id]!.name).join(', ') || (barbWar ? 'only the Barbarians (no civilization)' : 'none')}`, {
+      // b230 R2: WARS counts civilizations only; the line agrees with it.
+      line(wars.length ? `At war with: ${wars.map((id) => CIVS[id]!.name).join(', ')}` : barbWar ? 'No wars with other civilizations (Barbarians are always hostile)' : 'At war with: none', {
         tone: wars.length ? 'war' : barbWar ? 'warn' : 'ok',
         link: wars.length ? diploLink : undefined,
       }),

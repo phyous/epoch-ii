@@ -66,7 +66,7 @@ test('b227 #3: over 10 real End Turns the standing advisor lines (no spare shiel
     await page.waitForFunction((t) => (window as any).__epochGame.turn > t, t0, { timeout: 30_000 });
     await page.waitForTimeout(300);
     const text = await page.evaluate(() => (document.querySelector('[data-testid="turn-report"]') as HTMLElement | null)?.innerText ?? '');
-    for (const k of ['make no spare shields', 'only the Barbarians', 'without a garrison']) if (text.includes(k)) (seen[k] ??= []).push(t0 + 1);
+    for (const k of ['make no spare shields', 'Barbarians are always hostile', 'without a garrison']) if (text.includes(k)) (seen[k] ??= []).push(t0 + 1);
   }
   console.log("b227#3", JSON.stringify(seen));
   for (const [k, turns] of Object.entries(seen)) expect(turns.length, `${k} at ${turns}`).toBeLessThanOrEqual(1);
