@@ -241,3 +241,10 @@ test('b230 FALSE-CASUALTY-WARN: a quiet turn report (T275 -> T277) does not read
   const all = texts.join('\n');
   expect(all).not.toMatch(/Casualties: \d+ units? lost/);
 });
+
+test('b230 FALSE-CASUALTY-WARN (b184-13 T300 -> T301): one quiet turn does not report "Casualties: 1 unit lost"', async ({ page }) => {
+  await load(page, fx('b184-13-end.export.json.gz'), 300);
+  await endTurn(page);
+  const t = await page.evaluate(() => (document.querySelector('[data-testid="turn-report"]') as HTMLElement | null)?.innerText ?? '');
+  expect(t).not.toMatch(/Casualties: \d+ units? lost/);
+});
