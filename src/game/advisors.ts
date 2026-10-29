@@ -50,7 +50,11 @@ function casualtyLines(game: Game): AdvisorLine[] {
   const list = (Array.isArray(game.casualties) ? game.casualties : []).filter((c) => c.civId === undefined || c.civId === pid);
   const total = list.reduce((a, c) => a + (c.n ?? 1), 0);
   if (!total) return [line('Casualties: none so far.', { tone: 'ok' })];
-  const out = [line(`Casualties: ${total} unit${total === 1 ? '' : 's'} lost`, { tone: 'warn' })];
+  // FALSE-CASUALTY-WARN (b230): the tally is the whole game's; a turn report years after the
+  // one loss read "Casualties: 1 unit lost" (warn) on a quiet year. Say "so far", and warn
+  // only when a loss is recent.
+  const recent = list.some((c) => typeof c.turn === 'number' && game.turn - c.turn <= 1);
+  const out = [line(`Casualties so far: ${total} unit${total === 1 ? '' : 's'} lost`, recent ? { tone: 'warn' } : undefined)];
   for (const c of list.slice(-3).reverse()) {
     const when = formatYear(c.year);
     // b186 CASUALTY-COORDS: where, as the death toasts say it ('near Rome'), not (x,y).
@@ -273,7 +277,8 @@ export function buildAdvisorReports(game: Game): AdvisorReport[] {
         tone: militaryUnits.length === 0 ? 'warn' : undefined,
       }),
       // MIL-ATTENTION-BARBARIANS (b212): a war with the barbarians alone is named, not "none".
-      line(`At war with: ${wars.map((id) => CIVS[id]!.name).join(', ') || (barbWar ? 'only the Barbarians (no civilization)' : 'none')}`, {
+      // b230 R2: WARS counts civilizations only; the line agrees with it.
+      line(wars.length ? `At war with: ${wars.map((id) => CIVS[id]!.name).join(', ')}` : barbWar ? 'No wars with other civilizations (Barbarians are always hostile)' : 'At war with: none', {
         tone: wars.length ? 'war' : barbWar ? 'warn' : 'ok',
         link: wars.length ? diploLink : undefined,
       }),

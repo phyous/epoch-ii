@@ -779,6 +779,12 @@ export class App {
   upkeepRiskSeen = new Map<number, { text: string; turn: number }>();
   /** SETTLER-JOIN-CITY-NO-CONFIRM: the Settlers whose Join City was tapped once. */
   joinArmedId: number | null = null;
+  /** b230 C: when the armed Join lapses, so its button counts down like Disband's. */
+  joinArmUntil = 0;
+  joinArmLabel(): string {
+    const left = Math.ceil((this.joinArmUntil - performance.now()) / 1000);
+    return left >= 1 ? `Confirm (${left}s)` : 'Confirm?';
+  }
   joinArmTimer: number | null = null;
   joinOpenedSheet = false;
   clearJoinArm(): void {
@@ -2548,6 +2554,29 @@ export class App {
     return s.x >= mx && s.x <= r.viewW - mx && s.y >= my + 40 && s.y <= bottom;
   }
 
+  /**
+   * NEXT-UNIT-SILENT (b230): an explicit Next unit press walks every unit needing orders in
+   * turn (it used to pick the nearest, so two units on one tile took turns and the rest were
+   * never reached), and says what happened when the change is not visible (same tile, or
+   * nobody else to move).
+   */
+  nextUnitPressed(): void {
+    const g = this.game;
+    if (!g) return;
+    const before = g.units.find((u) => u.id === g.selectedUnitId);
+    const moved = this.selectNextMovableUnit({ cycle: true });
+    const now = g.units.find((u) => u.id === g.selectedUnitId);
+    if (!moved || !now || now.id === before?.id) {
+      this.showToast('No other unit needs orders: fortified and sentried units wait. End the turn when ready.', 3000);
+      return;
+    }
+    if (before && before.x === now.x && before.y === now.y) {
+      const here = this.playerMovableUnits().filter((u) => u.x === now.x && u.y === now.y);
+      const k = here.findIndex((u) => u.id === now.id) + 1;
+      this.showToast(`Next: ${g.getUnitType(now.typeId).name} on the same tile${here.length > 1 ? ` (${k} of ${here.length} here)` : ''}.`, 2200);
+    }
+  }
+
   selectNextMovableUnit(opts?: { keepCameraIfVisible?: boolean; cycle?: boolean; onlyIfVisible?: boolean }): boolean {
     const g = this.game;
     if (!g) return false;
@@ -3087,10 +3116,16 @@ export class App {
     return pv && pv.kind !== 'blocked' ? { x: raw.x, y: raw.y } : t;
   }
 
+  private gotoPressAt = -1e9;
+
   onMapTap(e: PointerEvent): void {
     const g = this.game;
     if (!g || this.screen !== 'playing') return;
     if (this.overMapBanner(e.clientX, e.clientY)) return;
+    // GOTO-ONTO-CITY: the tap that aims a Goto may be the first half of a double click;
+    // the second half is not a fresh tap on the (own city) tile, and no dblclick opens it.
+    if (this.gotoMode || this.gotoPreview) this.gotoPressAt = performance.now();
+    else if (performance.now() - this.gotoPressAt < 500) return;
     const t = this.pressTile(e);
     if (!t) return;
     if (this.targetMode) {
@@ -4524,6 +4559,7 @@ export class App {
     if (this.overMapBanner(e.clientX, e.clientY)) return;
     // PANEL-X-CLICKTHROUGH-MAP: a double click whose first click closed a panel.
     if (mapShieldBlocksFollowUp(e.clientX, e.clientY)) return;
+    if (this.gotoMode || this.gotoPreview || performance.now() - this.gotoPressAt < 800) return;
     const tile = this.tileFromClient(e.clientX, e.clientY);
     if (!tile) return;
     const city = g.cityAt(tile.x, tile.y);
@@ -5482,6 +5518,15 @@ export class App {
   }
 
   /** Empire income per turn: city gold minus building upkeep (engine formulas). */
+  /** WONDER-OBSOLETE-REASON (b230): 'Obsolete: Flight known' for a wonder whose effect a known advance has ended. */
+  wonderObsoleteNote(civId: number, id: string): string {
+    const g = this.game;
+    const b = BUILDINGS.find((x) => x.id === id);
+    const civ = g?.civs[civId];
+    if (!b?.wonder || !b.obsoleteBy || !civ || !Array.isArray(civ.techs) || !civ.techs.includes(b.obsoleteBy)) return '';
+    return `Obsolete: ${getTech(b.obsoleteBy)?.name ?? b.obsoleteBy} known (no effect for us)`;
+  }
+
   netGold(): { income: number; upkeep: number; net: number; coinage: number } {
     const g = this.game;
     if (!g) return { income: 0, upkeep: 0, net: 0, coinage: 0 };
@@ -5492,7 +5537,11 @@ export class App {
     let coinage = 0;
     for (const c of g.cities) {
       if (c.civId !== civ.id || isInDisorder(c)) continue;
-      const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
+      // HUD-VS-TURNEND (b230 T396): End Turn moves citizens off a starving layout before it
+      // counts taxes, so the forecast uses that layout too (QA: +4 shown, the taxman undone).
+      let fix: ReturnType<typeof g.pendingLayoutFix> = null;
+      try { fix = g.pendingLayoutFix(c); } catch { fix = null; }
+      const y = calcCityYield(fix ? fix.trial : c, g.map, civ, g.capitalDistance(c), g.cities);
       income += Math.max(0, y.gold);
       if (c.production && BUILDINGS.find((b) => b.id === c.production)?.coinage) coinage += Math.max(0, y.shields);
     }
@@ -5550,6 +5599,20 @@ export class App {
       const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
       // UPKEEP-DISBANDS-NEW-UNIT / UPKEEP-DISBANDS-LAST-DEFENDER: the units processCity will
       // actually disband, from the plan End Turn itself follows (Game.cityUpkeepPlan).
+      // BARB-NEAR-UNDEFENDED (b230): a city with no defender inside and a Barbarian unit within
+      // 3 tiles is said first (Ashur, founded T198 with raiders in sight, got no word).
+      {
+        const defended = g.units.some((u) => u.civId === civ.id && u.x === c.x && u.y === c.y && g.getUnitType(u.typeId).defense > 0 && !g.getUnitType(u.typeId).settler);
+        if (!defended) {
+          let near: { d: number; name: string } | null = null;
+          for (const u of g.units) {
+            if (u.civId !== BARBARIAN_CIV_ID && !g.civs[u.civId]?.isBarbarian) continue;
+            const d = cheb(g.map, u.x, u.y, c.x, c.y);
+            if (d <= 3 && (!near || d < near.d)) near = { d, name: g.getUnitType(u.typeId).name };
+          }
+          if (near) urgent.push({ text: `${c.name} has no defender and a Barbarian ${near.name} is ${near.d} tile${near.d === 1 ? '' : 's'} away. Move a unit in or build a defender.`, x: c.x, y: c.y, cityId: c.id });
+        }
+      }
       const plan = plans.get(c);
       if (plan?.deficit) {
         // STARVE-WARN-REPEATS (b212): the same "spends all N shields … is disbanded" line is
@@ -5863,6 +5926,12 @@ export class App {
     // already been answered (the city auto-picked); that press must not jump to the next unit
     // (QA: it selected a Warrior and scrolled the map). It repaints the disc and says why.
     const painted = btn?.dataset.testid === 'btn-endturn' ? btn.dataset.state : undefined;
+    // BUTTON-MORPHS-UNDER-CURSOR (b230): a press within 300 ms of the disc changing action
+    // (Choose production -> Next unit right after End Turn) was meant for the old action.
+    if (painted && performance.now() - Number(btn?.dataset.changedAt ?? -1e9) < 300) {
+      btn?.blur();
+      return;
+    }
     if (painted === 'production' && na.state !== 'production') {
       const who = btn?.dataset.sub;
       this.syncEndTurnToast();
@@ -5884,7 +5953,7 @@ export class App {
     }
     if (na.state === 'unit') {
       this.clearGotoPreview();
-      this.selectNextMovableUnit();
+      this.nextUnitPressed();
       this.updateHUD();
       if (source === 'key') this.flashUnitsNeedOrdersHint();
       if (ev) this.afterOrdersUi(ev);
@@ -5930,7 +5999,13 @@ export class App {
       this.onEndTurnPressed(null, 'menu');
       return;
     }
-    if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) return;
+    if (!this.root.querySelector('[data-testid="overlay"]')?.classList.contains('hidden')) {
+      // FIRST-CLICK-IGNORED (b230): a window held behind the menu made End Turn Now a silent
+      // no-op; say why so the press is not lost without a word.
+      this.releaseMenuDeferred();
+      this.showToast('Finish the open window first, then End Turn.', 2500);
+      return;
+    }
     this.clearGotoPreview();
     // An idle city not put off is asked before any automatic choice (as the disc does).
     if (!this.maybeShowProductionPicker(true, true)) this.autoChooseProduction();
@@ -6345,8 +6420,10 @@ export class App {
     const idleNow = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
     for (const id of [...this.idleSince.keys()]) if (!idleNow.some((c) => c.id === id)) this.idleSince.delete(id);
     for (const c of idleNow) if (!this.idleSince.has(c.id)) this.idleSince.set(c.id, this.prodDeferredTurn.get(c.id) ?? turn);
-    const due = idleNow.filter((c) => { const d = turn - this.idleSince.get(c.id)!; return d > 0 && d % 5 === 0; });
-    if (due.length) picks.push({ text: `Idle: ${due.map((c) => c.name).join(', ')} ${due.length === 1 ? 'has' : 'have'} nothing in production.`, kind: 'city', x: due[0]!.x, y: due[0]!.y, cityId: due[0]!.id });
+    // b230 R1: Later stops the city heading the End Turn button (b213), so the report names it
+    // on every turn it stays idle, one line per city with an Open city link.
+    const due = idleNow.filter((c) => turn - this.idleSince.get(c.id)! > 0);
+    for (const c of due) picks.push({ text: `${c.name} is idle: choose production`, kind: 'city', x: c.x, y: c.y, cityId: c.id });
     // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
     for (const w of this.foresightWarnings({ throttle: true }).reverse()) {
       if (seen.has(w.text)) continue;
@@ -6547,7 +6624,7 @@ export class App {
               if (pv === undefined && i > 0 && prior !== undefined) return `<li class="turn-report-sec muted" data-testid="turn-report-sec-now">Turn ${turn}</li>`;
               return '';
             })()}<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}${(p as { work?: boolean }).work ? ' data-work' : ''}>
-              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${(p as { cityId?: number }).cityId !== undefined && /supporting its units, none to spare|cannot pay unit upkeep| is starving \(| cannot grow \(/.test(p.text) ? `<span class="turn-report-fix" role="button" tabindex="0" data-report-open-city data-testid="turn-report-open-city" title="${/ is starving \(| cannot grow \(/.test(p.text) ? 'Open the city to move workers or rearrange its tiles' : 'Open the city to see the units it supports and rehome or disband one'}">Open city</span>` : ''}${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
+              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${(p as { cityId?: number }).cityId !== undefined && /supporting its units, none to spare|cannot pay unit upkeep| is starving \(| cannot grow \(| is idle: choose production/.test(p.text) ? `<span class="turn-report-fix" role="button" tabindex="0" data-report-open-city data-testid="turn-report-open-city" title="${/ is idle: choose production/.test(p.text) ? 'Open the city to choose what it builds' : / is starving \(| cannot grow \(/.test(p.text) ? 'Open the city to move workers or rearrange its tiles' : 'Open the city to see the units it supports and rehome or disband one'}">Open city</span>` : ''}${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
             </button></li>`
           )
           .join('')}
@@ -7124,10 +7201,13 @@ export class App {
     }
     if (action !== 'paradrop' && action !== 'rebase' && action !== 'unload' && action !== 'airlift' && this.targetMode) this.cancelTargetMode(false);
     switch (action) {
-      case 'next':
-        this.selectNextMovableUnit();
+      case 'next': {
+        // NEXT-UNIT-SILENT (b230): with no other unit needing orders (a fortified Archer
+        // selected, T201) the press did nothing visible; it says so.
+        this.nextUnitPressed();
         done();
         return;
+      }
       case 'view-city': {
         const c = (u && g.cityAt(u.x, u.y)) || g.selectedCity();
         if (c && c.civId === g.config.playerCivId) this.openCityById(c.id);
@@ -7396,6 +7476,14 @@ export class App {
         const shownJoin = btn?.dataset.armedFor === String(u.id);
         if (ev && this.joinArmedId !== u.id && !shownJoin && u.movesLeft > 0 && city) {
           this.joinArmedId = u.id;
+          this.joinArmUntil = performance.now() + JOIN_ARM_MS;
+          // b230 C: the armed label counts down (Confirm (12s)), as the Disband confirm does.
+          const tick = window.setInterval(() => {
+            const lb = this.root.querySelector<HTMLElement>(`[data-action="join"][data-armed-for="${u.id}"] .act-label`);
+            if (this.joinArmedId !== u.id || !lb) { window.clearInterval(tick); return; }
+            const want = this.joinArmLabel();
+            if (lb.textContent !== want) lb.textContent = want;
+          }, 250);
           if (this.joinArmTimer !== null) window.clearTimeout(this.joinArmTimer);
           this.joinArmTimer = window.setTimeout(() => lapseUnlessHovered(() => !!this.root.querySelector('[data-action="join"][data-armed-for]:hover'), () => {
             this.joinArmTimer = null;
@@ -8264,7 +8352,7 @@ export class App {
       if (ut.popCost && ownCityHere) {
         const room = u.movesLeft > 0;
         const armed = this.joinArmedId === u.id && room;
-        S[S.length] = btn('join', armed ? 'Join? Tap again' : 'Join City', glyph('join'), {
+        S[S.length] = btn('join', armed ? this.joinArmLabel() : 'Join City', glyph('join'), {
           key: 'J',
           title: `Add ${ut.popCost} population to ${ownCityHere.name}`,
           disabled: !room,
@@ -9096,6 +9184,9 @@ export class App {
     this.placeEndAnyway(state === 'unit' || state === 'research');
     if (disc.dataset.state === state && disc.dataset.count === String(na.count) && disc.dataset.sub === na.sub) return;
     const prev = disc.dataset.state;
+    // BUTTON-MORPHS-UNDER-CURSOR (b230): note when the disc changes action under the pointer.
+    // Only a change under the pointer counts (a repaint after a load or a closed window is not).
+    if (prev && prev !== state && disc.matches(':hover')) disc.dataset.changedAt = String(performance.now());
     disc.dataset.state = state;
     disc.dataset.count = String(na.count);
     disc.dataset.sub = na.sub;
@@ -9244,7 +9335,10 @@ export class App {
       ? civ.researching === 'future_tech'
         ? `Future Tech ${(civ.futureTechs ?? 0) + 1}`
         : TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
-      : 'No research';
+      : // RESEARCH-GAP-NO-RESEARCH (b230): a discovery whose picker is still queued is not 'No research'.
+        g.playerJustDiscovered
+        ? 'Choosing next advance…'
+        : 'No research';
     // HUD-TECH-PILL-TRUNCATED: the pill shows the whole name (it used to cut every name past
     // 14 characters, 'Nuclear Fiss…', at any width). The well sizes to it and the bar's fit
     // levels compact other chips first; CSS ellipsis is the last resort, with the full name
@@ -11194,7 +11288,8 @@ export class App {
                   const bldOnly = !city.production && bldOnly0.includes('coinage') && g.cityNetShields(city, g.cityYield(city), 'coinage') > 0 ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
                   const wonderOnly = buildings.filter((id) => {
                     const b = BUILDINGS.find((x) => x.id === id);
-                    return b?.wonder && !worldWonders.has(id);
+                    // WONDER-LOST-OFFERED (b230): a wonder lost with its city is gone for good.
+                    return b?.wonder && !worldWonders.has(id) && !g.lostWonders?.includes(id);
                   });
                   // "Needs X" / "does nothing here yet" hints (audit A3: University in a city
                   // without a Library wasted shields). Missing prerequisites lock the row.
@@ -11236,7 +11331,8 @@ export class App {
                       const icon = `<span class="bld-icon wonder-art prod-wonder-icon" style="${this.buildingIconStyle(id, 32)}"></span>`;
                       const effect = (b.effect || '').replace(/^Wonder:\s*/, '');
                       const r = racers(id);
-                      return prodRow(id, b.name, b.cost, icon, effect, ` prod-wonder${r ? ' contested' : ''}`, r ? `⚑ ${r}` : '');
+                      const obs = this.wonderObsoleteNote(city.civId, id);
+                      return prodRow(id, b.name, b.cost, icon, effect, ` prod-wonder${r ? ' contested' : ''}${obs ? ' prod-obsolete' : ''}`, [obs, r ? `⚑ ${r}` : ''].filter(Boolean).join(' · '));
                     })
                     .join('');
                   const builtKnown = BUILDINGS.filter((b) => b.wonder && worldWonders.has(b.id))
@@ -11245,7 +11341,7 @@ export class App {
                       const known = holder && (holder.civId === pid || tileAt(g.map, holder.x, holder.y)?.explored[pid]);
                       return `<li><strong>${b.name}</strong> <span class="muted">${known ? `${holder!.name} · ${CIVS[holder!.civId]?.name ?? ''}` : 'somewhere in the world'}</span></li>`;
                     })
-                    .join('');
+                    .join('') + (g.lostWonders ?? []).map((id) => `<li data-testid="wonder-lost-${id}"><strong>${BUILDINGS.find((x) => x.id === id)?.name ?? id}</strong> <span class="muted">lost when its city was destroyed; it can never be rebuilt</span></li>`).join('');
                   const wondersBuilt = builtKnown
                     ? `<div class="wonders-built" data-testid="wonders-built"><div class="section-title">Already built</div><ul>${builtKnown}</ul></div>`
                     : '';
@@ -11382,6 +11478,13 @@ export class App {
         ${city.celebrating ? `<div class="celeb" data-testid="city-wltkd">${escAttr(celebTitle)}!</div>` : ''}
         ${celebHtml}
         ${specialistHtml}
+        ${(() => {
+          // STARVE-FIX-UNDOES-TAXMAN (b230): say before End Turn that this layout will be changed, and what it costs.
+          if (city.civId !== g.config.playerCivId) return '';
+          let fix: { fixesFood: boolean; cost: string } | null = null;
+          try { fix = g.pendingLayoutFix(city); } catch { fix = null; }
+          return fix ? `<div class="city-layout-warn" role="status" data-testid="city-layout-warn">⚠ ${fix.fixesFood ? 'This layout starves the city' : 'This layout cannot pay unit upkeep'}: at End Turn the citizens will be moved${fix.cost ? ` (${escAttr(fix.cost)})` : ''}.</div>` : '';
+        })()}
         ${moodHtml}
       </section>`;
     const garrisonSec = `<section class="city-sec city-garrison" data-tab="units">${unitsPresentHtml(this, city)}</section>`;
@@ -11595,7 +11698,11 @@ export class App {
       this.showCity();
       if (open) overlay.querySelector('[data-testid="city-catalog"]')?.scrollIntoView({ block: 'nearest' });
     };
-    overlay.querySelector('[data-testid="btn-city-change"]')?.addEventListener('click', () => openCatalog(!this.cityCatalog));
+    overlay.querySelector('[data-testid="btn-city-change"]')?.addEventListener('click', () => {
+      const picked = overlay.querySelector('[data-prod].is-picked') as HTMLElement | null;
+      if (picked) { picked.click(); return; }
+      openCatalog(!this.cityCatalog);
+    });
     overlay.querySelectorAll('[data-city-catalog-open]').forEach((b) => b.addEventListener('click', () => openCatalog(true)));
     overlay.querySelector('[data-testid="btn-city-autoassign"]')?.addEventListener('click', () => {
       (overlay.querySelector('.mini-cell.is-city') as HTMLElement | null)?.click();
@@ -11694,6 +11801,17 @@ export class App {
     });
     overlay.querySelectorAll('[data-prod]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        // PROD-ROW-PICK (b230, Civ II): a click highlights the row; Change/OK, a second click
+        // on it or a double-click commits it. A stray click no longer switches the build.
+        const rowEl = btn as HTMLElement;
+        if (!rowEl.classList.contains('is-picked') && !rowEl.dataset.prodConfirmed) {
+          overlay.querySelectorAll('[data-prod].is-picked').forEach((o) => { o.classList.remove('is-picked'); o.removeAttribute('aria-selected'); });
+          rowEl.classList.add('is-picked');
+          rowEl.setAttribute('aria-selected', 'true');
+          const ch = overlay.querySelector('[data-testid="btn-city-change"]') as HTMLElement | null;
+          if (ch) { ch.textContent = 'OK'; ch.dataset.commitPick = '1'; }
+          return;
+        }
         // NEXTIDLE follow-up3: never let city-panel prod clicks throw .length
         try {
           hydrateCity(city);
@@ -14135,7 +14253,7 @@ export class App {
     const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
     const wonderOnly = buildings.filter((id) => {
       const b = BUILDINGS.find((x) => x.id === id);
-      return !!b?.wonder && !worldWonders.has(id);
+      return !!b?.wonder && !worldWonders.has(id) && !g.lostWonders?.includes(id);
     });
     const allowed =
       units.includes(prodId) || bldOnly.includes(prodId) || wonderOnly.includes(prodId);
@@ -14431,6 +14549,43 @@ export class App {
    * Advisor pick for an idle city: a defender if the city is empty, early settlers,
    * then the civic building that helps most at this size. Null when nothing fits.
    */
+  /**
+   * SETTLER-AUTOREPEAT-STALL (b230): a city does not build another Settler (Repeat or the
+   * advisor) while one of its own Settlers sits idle, or while its food is 0 or below (QA:
+   * Sumer kept building Settlers at T181/T191 with 3 idle at home and food stalled).
+   */
+  settlerStall(city: import('../game/types').City, id: string): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const ut = UNIT_TYPES.find((u) => u.id === id);
+    if (!ut || !((ut as { popCost?: number }).popCost ?? 0)) return false;
+    try {
+      const idle = g.units.some((u) => u.civId === city.civId && u.homeCityId === city.id && ((g.getUnitType(u.typeId) as { popCost?: number }).popCost ?? 0) > 0 && !['goto', 'auto'].includes(String(u.orders ?? '')) && !(u as { gotoX?: number }).gotoX);
+      if (idle) return true;
+      return g.cityYield(city).food <= 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * UPKEEP-STALL-ADVICE (b230): with unit upkeep eating the city's shields, a building that
+   * would take more than 40 turns is not advised (QA: Granary at 55 turns); the city panel's
+   * support line says which units to disband instead.
+   */
+  upkeepStallBuild(city: import('../game/types').City, id: string): boolean {
+    const g = this.game;
+    if (!g || UNIT_TYPES.some((u) => u.id === id) || id === 'coinage') return false;
+    try {
+      const y = g.cityYield(city);
+      if (!((y.upkeepShields ?? 0) > 0)) return false;
+      const left = Math.max(0, g.prodCost(id) - (city.shields ?? 0));
+      return y.shields <= 0 || Math.ceil(left / y.shields) > 40;
+    } catch {
+      return false;
+    }
+  }
+
   suggestProduction(city: import('../game/types').City, fallback = false): string | null {
     const g = this.game!;
     const civ = g.playerCiv;
@@ -14438,6 +14593,8 @@ export class App {
       try {
         // UPKEEP-ECONOMY (b206): the advisor never queues a unit the city could not support.
         if (UNIT_TYPES.some((u) => u.id === id) && g.unitSupportWarning(city, id)) return false;
+        if (this.settlerStall(city, id)) return false;
+        if (this.upkeepStallBuild(city, id)) return false;
         return canProduce(civ, id) && g.cityCanProduce(city, id) && !coerceCityArray(city, 'buildings').includes(id) && !g.worldProductionBlock(city, id);
       } catch {
         return false;
@@ -14543,7 +14700,7 @@ export class App {
           if (canProduce(g.playerCiv, entry.finishedId) && g.cityCanProduce(city, entry.finishedId)) pick = entry.finishedId;
           // REBUILD-AFTER-DISBAND (b206): Repeat skips a unit the city can no longer support
           // (Pompeii rebuilt the Warrior upkeep had just disbanded); the advisor picks instead.
-          if (pick && g.unitSupportWarning(city, pick)) {
+          if (pick && (g.unitSupportWarning(city, pick) || this.settlerStall(city, pick))) {
             blockedId = pick;
             pick = null;
             repeatBlocked = true;
@@ -14572,7 +14729,8 @@ export class App {
         if (this.repeatStopSaid.get(city.id) !== blockedId) {
           const nm = UNIT_TYPES.find((u) => u.id === blockedId)?.name ?? blockedId;
           const pn = pick ? (UNIT_TYPES.find((u) => u.id === pick)?.name ?? BUILDINGS.find((b) => b.id === pick)?.name ?? pick) : null;
-          g.log(`${city.name} stops repeating ${nm}: it could not support another one. ${pn ? `It builds ${pn} instead.` : 'Choose what it builds next.'}`, 'info', city, [pid]);
+          const why = this.settlerStall(city, blockedId) && !g.unitSupportWarning(city, blockedId) ? 'its Settlers wait at home or its food is stalled' : 'it could not support another one';
+          g.log(`${city.name} stops repeating ${nm}: ${why}. ${pn ? `It builds ${pn} instead.` : 'Choose what it builds next.'}`, 'info', city, [pid]);
         }
         this.repeatStopSaid.set(city.id, blockedId);
       }
@@ -14690,8 +14848,14 @@ export class App {
     const bldOnly = !city.production && bldOnly0.includes('coinage') && g.cityNetShields(city, g.cityYield(city), 'coinage') > 0 ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
     const wonderOnly = buildings.filter((id) => {
       const b = BUILDINGS.find((x) => x.id === id);
-      return b?.wonder && !worldWonders.has(id);
+      return b?.wonder && !worldWonders.has(id) && g.cityCanProduce(city, id);
     });
+    // WONDER-LOST-OFFERED (b230 T2): a wonder lost with its city (Colossus, T360) was still
+    // offered and Begin Production silently did nothing. Wonders the city cannot build are
+    // shown greyed out with the reason, as in Civ II, and cannot be picked.
+    const wonderBlocked = unlockedBuildings(civ)
+      .filter((id) => BUILDINGS.find((x) => x.id === id)?.wonder && !cityBlds.includes(id) && !wonderOnly.includes(id))
+      .map((id) => ({ id, why: g.worldProductionBlock(city, id) ?? (worldWonders.has(id) ? 'Already built elsewhere.' : 'Cannot be built here.') }));
 
     // Validate selection still available
     const allIds = [...units, ...bldOnly, ...wonderOnly];
@@ -14742,7 +14906,8 @@ export class App {
       // BUY-SWITCH-PENALTY-WORDING: the switch outcome is never cut off; only the blurb is.
       const refund = sw.refund ? `refunds this turn's purchase (${sw.refund} gold) · ` : '';
       const keeps = sw.penalty ? `keeps ${sw.shields} of ${plural(sw.from, 'shield')} (category change halves them)` : sw.refund ? `keeps the ${plural(sw.from, 'shield')}` : '';
-      const head = coin ? `+${shieldPerTurn} gold/turn` : `${refund}${keeps}`;
+      const obsNote = coin ? '' : this.wonderObsoleteNote(city.civId, id);
+      const head = coin ? `+${shieldPerTurn} gold/turn` : [obsNote, `${refund}${keeps}`].filter(Boolean).join(' · ');
       const room = Math.max(0, 60 - head.length - (head ? 3 : 0));
       const blurbShort = coin ? '' : blurbSafe.length > room ? (room > 8 ? `${blurbSafe.slice(0, room - 1).trimEnd()}…` : '') : blurbSafe;
       const note = coin ? head : [head, blurbSafe].filter(Boolean).join(' · ');
@@ -14821,6 +14986,11 @@ export class App {
             return row(id, b.name, b.cost, b.effect || '');
           })
           .join('') || '<span class="muted">No wonders available</span>';
+      rows += wonderBlocked
+        .map(({ id, why }) => `<button type="button" class="science-pick-row is-unavailable" data-testid="prod-pick-${id}" data-prod-blocked="${id}" disabled aria-disabled="true" title="${escAttr(why)}" style="opacity:.5;display:grid;grid-template-columns:40px 1fr;column-gap:10px">
+          <span aria-hidden="true"></span><span class="science-pick-main" style="grid-column:2"><span class="science-pick-name">${escAttr(BUILDINGS.find((x) => x.id === id)!.name)}</span><span class="science-pick-meta">Unavailable</span></span>
+          <span class="science-pick-blurb" style="grid-column:2" data-testid="prod-pick-why-${id}">${escAttr(why)}</span></button>`)
+        .join('');
     } else {
       rows =
         bldOnly
@@ -14864,7 +15034,7 @@ export class App {
           <div class="btn-row science-picker-actions">
             <button type="button" class="btn btn--secondary" data-testid="production-later" title="Decide later (Esc)">Later</button>
             <button type="button" class="advisor-deep-link" data-testid="production-open-city">Open City…</button>
-            <button type="button" class="menu-btn-primary" data-testid="production-begin"${canBegin ? '' : ' disabled'}>Begin Production</button>
+            <button type="button" class="menu-btn-primary" data-testid="production-begin"${canBegin ? '' : ` disabled title="Choose something to build first."`}>Begin Production</button>${canBegin ? '' : '<span class="muted" data-testid="production-begin-why">Choose something to build first.</span>'}
           </div>
         </div>
       </div>`;

@@ -261,6 +261,7 @@ export class Moments {
       finish();
       if (mode !== 'off' && g && !g.gameOver && gamePref('instantAdvice')) maybeVolunteerAdvice(this);
       this.flushEndTurn();
+      this.schedulePalace();
     };
     if (!g || !before) {
       done();
@@ -326,7 +327,9 @@ export class Moments {
     // A rival (with an embassy) started a wonder we are building (PRES-08).
     out.push(...this.rivalStarts());
     // Graphic Options ▸ Throne Room off: the palace still grows, without the scene.
-    if (palaceReasons.length && gamePref('throneRoom')) out.push(palaceMoment(this, palaceReasons));
+    // PALACE-INTERRUPTS (b230): the palace card waits behind the turn's other dialogs (research
+    // picker, Revolution prompt, production) and plays once the screen is clear.
+    if (palaceReasons.length && gamePref('throneRoom')) this.deferPalace(palaceMoment(this, palaceReasons));
     if (historiansDue(g)) out.push(historiansMoment(this));
     return out;
   }
@@ -365,6 +368,31 @@ export class Moments {
   /* ---------------------------------------------------------------- */
   /* The queue and the shell                                           */
   /* ---------------------------------------------------------------- */
+
+  private deferredPalace: MomentSpec | null = null;
+  private deferPalace(spec: MomentSpec): void {
+    this.deferredPalace = spec;
+  }
+  private schedulePalace(tries = 0): void {
+    if (!this.deferredPalace) return;
+    window.setTimeout(() => {
+      const spec = this.deferredPalace;
+      const g = this.game;
+      if (!spec) return;
+      if (!g || g.gameOver || tries > 2400) { this.deferredPalace = null; return; }
+      const root = this.app.root;
+      const ov = root.querySelector('[data-testid="overlay"]') as HTMLElement | null;
+      const blocked =
+        this.busy || this.active || (!!ov && !ov.classList.contains('hidden')) ||
+        !!root.querySelector('[data-testid="moment-layer"]') ||
+        !!root.querySelector('[data-testid="btn-endturn"].is-waiting') ||
+        (typeof (this.app as unknown as { menuIsOpen?: () => boolean }).menuIsOpen === 'function' && (this.app as unknown as { menuIsOpen: () => boolean }).menuIsOpen());
+      if (blocked) { this.schedulePalace(tries + 1); return; }
+      this.deferredPalace = null;
+      this.enqueue(spec);
+      void this.play();
+    }, 500);
+  }
 
   enqueue(spec: MomentSpec): void {
     this.queue.push(spec);
@@ -556,9 +584,12 @@ export class Moments {
         state.timer = window.setTimeout(advance, auto);
       };
       arm();
+      // ENDTURN-NOW-STALL (b230): a pointer left resting on a brief card paused it for good, so
+      // the discovery picker, production prompts and turn report queued behind it never came
+      // (QA: T372 'No research', no popup). Hover now only holds the card a few seconds longer.
       layer.onpointerenter = () => {
         if (state.timer !== null) window.clearTimeout(state.timer);
-        state.timer = null;
+        state.timer = window.setTimeout(advance, auto + 4000);
       };
       layer.onpointerleave = arm;
     } else {

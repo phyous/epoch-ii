@@ -70,7 +70,7 @@ test.describe('b176-4', () => {
     await join.click();
     // First tap arms: nothing joined yet, the button asks.
     expect(await page.evaluate((id) => (window as unknown as W).__epochGame.cities.find((c: any) => c.id === id).size, d.cid)).toBe(d.size);
-    await expect(page.locator('[data-testid="action-sheet-more"] [data-action="join"]')).toContainText('Tap again');
+    await expect(page.locator('[data-testid="action-sheet-more"] [data-action="join"]')).toContainText('Confirm (');
     await page.locator('[data-testid="action-sheet-more"] [data-action="join"]').click();
     expect(await page.evaluate((id) => (window as unknown as W).__epochGame.cities.find((c: any) => c.id === id).size, d.cid)).toBe(d.size + 1);
     // The J key: no confirm.

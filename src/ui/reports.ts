@@ -24,6 +24,7 @@ import { esc, fmtYear } from './screens';
 import { openPediaEntry, openTaxRates } from './commands';
 import { sfxUiClick, sfxUiOpenModal } from '../game/sound';
 import { plural, nounFor } from '../game/plural';
+import { tradeAdvice } from '../game/council';
 import { routesOf, uniqueRoutesTouching, MAX_ROUTES } from '../game/trade';
 import { signed, minus } from '../game/numfmt';
 
@@ -332,7 +333,17 @@ export function renderTradeTab(app: App): string {
     })
     .join('');
   const routeHome = [...cities].sort((a, b) => Number(b.buildings.includes('palace')) - Number(a.buildings.includes('palace')) || b.size - a.size)[0];
+  // TRADE-NO-ADVICE (b230): the Trade advisor says what to do, not only the upkeep table
+  // (the same line as the council: with tax capped, Marketplace / routes / fewer units / Coinage).
+  let advice = '';
+  try {
+    const l = tradeAdvice(g);
+    if (net < 0 || l.topic === 'bankrupt' || l.topic === 'deficit') advice = `<div class="card trade-advice" data-testid="trade-advice">${esc(l.text)}</div>`;
+  } catch {
+    advice = '';
+  }
   return `<div class="rpt" data-testid="trade-view">
+    ${advice}
     <div class="ledger-grid" data-testid="trade-ledger">
       <div class="card ledger-card">
         <div class="section-title">Income</div>

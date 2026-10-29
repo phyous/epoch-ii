@@ -91,7 +91,7 @@ test.describe('b177-lows', () => {
         w.__epochApp.cityProdTab = 'buildings';
         w.__epochApp.showCity();
       });
-      await page.locator('[data-testid="prod-list"] [data-prod="barracks"]').first().click();
+      await page.locator('[data-testid="prod-list"] [data-prod="barracks"]').first().dblclick();
       await page.getByTestId(`prod-switch-confirm-${choice}`).click();
       await page.waitForTimeout(300);
       await expect(page.getByTestId('city-modal')).toBeVisible();

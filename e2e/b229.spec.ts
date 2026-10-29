@@ -100,7 +100,7 @@ test('b229 A: Join City confirms on a plain click of "Join? Tap again" after a s
   await page.getByTestId('btn-sheet-more').click();
   const join = page.locator('[data-action="join"]:visible').first();
   await join.click();
-  await expect(join).toContainText('Tap again');
+  await expect(join).toContainText('Confirm (');
   expect(await size()).toBe(s0);
   await away(page);
   await page.waitForTimeout(7000);
