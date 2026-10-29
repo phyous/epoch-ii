@@ -6028,6 +6028,11 @@ export class App {
     // SPACE-CHIP-STALE (b215): the arrival countdown is the new turn's from its first frame,
     // not last turn's until the opening cards clear.
     try { this.syncSpaceChip(g); } catch { /* belt */ }
+    // STALE-TOAST-THIS-TURN (b229 #1): the chips' age labels are worked out when the stack
+    // paints; it only repainted when the report pushed, so through the year ribbon and the
+    // cards (and on a turn with no new chip) T1's "Babylon founded!" still read 'this turn' on
+    // T3. The new turn repaints them at once, each aged by the turn it was first seen.
+    try { this.notifs?.render(); } catch { /* belt */ }
     this.runAutosave();
     // Year ribbon and queued moments (tech, wonder, era, palace…) play before the report.
     this.moments.afterEndTurn(momentSnap, () => this.whenMenuClosed(() => {

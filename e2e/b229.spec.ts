@@ -13,7 +13,7 @@ const load = async (page: Page, buf: Buffer = B184(), turn = 40) => {
   await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
 };
 const endTurn = async (page: Page) => {
-  const t0 = await page.evaluate(() => { const a = (window as any).__epochApp; a.hideOverlay?.(); a.doEndTurnNow(); return a.game.turn as number; });
+  const t0 = await page.evaluate(() => { const a = (window as any).__epochApp; a.hideOverlay?.(); const t = a.game.turn as number; a.doEndTurnNow(); return t; });
   for (let k = 0; k < 80 && (await page.evaluate(() => (window as any).__epochGame.turn)) <= t0; k++) {
     await page.evaluate(() => {
       const b = document.querySelector('[data-testid="overlay"]:not(.hidden) [data-prod-id], [data-testid="overlay"]:not(.hidden) .prod-item') as HTMLElement | null;
@@ -48,4 +48,13 @@ test('b229 TOP: a queued item the city can no longer build is not dropped silent
   expect(r.p).toBe('settler');
   const log = (await logTexts(page)).join('\n');
   expect(log).toMatch(/Babylon skipped Spearman from the queue: needs Bronze Working\./);
+});
+
+test('b229 #1: a chip pushed again a turn later keeps its first-seen turn (not "this turn" again)', async ({ page }) => {
+  await load(page);
+  await page.evaluate(() => { const a = (window as any).__epochApp; a.notifs.push({ id: 'zz-a', kind: 'shield', text: 'Babylon builds Warrior' }); });
+  await expect(page.locator('[data-testid="notif"]', { hasText: 'Babylon builds Warrior' }).locator('.notif-when')).toHaveText('this turn');
+  await endTurn(page);
+  await page.evaluate(() => { const a = (window as any).__epochApp; a.hideTurnReport?.(true); a.notifs.push({ id: `zz-b${a.game.turn}`, kind: 'shield', text: 'Babylon builds Warrior' }); });
+  await expect(page.locator('[data-testid="notif"]', { hasText: 'Babylon builds Warrior' }).locator('.notif-when')).toHaveText('last turn');
 });
