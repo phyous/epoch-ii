@@ -6,6 +6,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { loadExport } from './b204-helpers';
+import { tiny } from './b176-helpers';
 
 const T703 = () => readFileSync(new URL('./fixtures/qa191-b183-t703.export.json.gz', import.meta.url));
 const load703 = async (page: Page, mutate?: (d: any) => void) => {
@@ -98,4 +99,32 @@ test("b226 #4: Pompeii's two shield-support warnings agree (the Rifleman build n
   await expect(body).toContainText('Pompeii spends all 1 shield supporting its units');
   await expect(body).toContainText('Rifleman never finishes at 0 shields a turn. If you buy it: Pompeii makes 1 shield, upkeep would be 2');
   await expect(body).not.toContainText('disbanded next turn');
+});
+
+test('b226 #5: an armed "Overwrite?" in the Save dialog has a Cancel, and a click elsewhere disarms it', async ({ page }) => {
+  await tiny(page);
+  await page.keyboard.press('Control+s');
+  await page.getByTestId('save-name-input').fill('b226-keep');
+  await page.getByTestId('save-named-btn').click();
+  await expect(page.getByTestId('ui-toast')).toContainText('Saved “b226-keep”');
+  const row = page.locator('[data-testid^="save-row-"]').filter({ hasText: 'b226-keep' }).first();
+  const btn = row.locator('[data-save-to]');
+  const turnOf = () => page.evaluate(() => Object.keys(localStorage).length);
+  const before = await turnOf();
+  await btn.click();
+  await expect(btn).toHaveText('Overwrite?');
+  const cancel = row.locator('[data-save-cancel]');
+  await expect(cancel).toBeVisible();
+  await cancel.click();
+  await expect(btn).toHaveText('Save here');
+  await expect(row.locator('[data-save-cancel]')).toHaveCount(0);
+  // Arm again, then click a neutral spot (the row's title): disarmed, nothing saved.
+  await btn.click();
+  await expect(btn).toHaveText('Overwrite?');
+  await row.locator('.sv-info').click();
+  await expect(btn).toHaveText('Save here');
+  // The next press arms again (it is not taken as the second press of the old arm).
+  await btn.click();
+  await expect(btn).toHaveText('Overwrite?');
+  expect(await turnOf()).toBe(before);
 });
