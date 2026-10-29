@@ -47,6 +47,8 @@ test.describe('DISBAND-CONFIRM-TIMEOUT', () => {
     await expect(disbandBtn(page)).toContainText(/Confirm\? \(12s\)/);
     await expect(disbandBtn(page)).toHaveClass(/armed/);
     await expect(page.getByTestId('ui-toast')).toContainText('within 12 s');
+    // b229 #10: the countdown holds under the pointer, so move off to watch it run.
+    await page.mouse.move(5, 300);
     const first = await secondsLeft(page);
     await page.waitForTimeout(2200);
     const later = await secondsLeft(page);
@@ -89,8 +91,8 @@ test.describe('DISBAND-CONFIRM-TIMEOUT', () => {
     const id = await spawnWarrior(page);
     await page.getByTestId('btn-sheet-more').tap();
     await page.locator(`${openMore} [data-testid="btn-disband"]`).tap();
-    await expect(page.locator(`${openMore} [data-testid="btn-disband"]`)).toContainText(/Confirm\? \([78]s\)/);
-    await expect(page.getByTestId('ui-toast')).toContainText('Disband cancelled', { timeout: 11_000 });
+    await expect(page.locator(`${openMore} [data-testid="btn-disband"]`)).toContainText(/Confirm\? \(1[12]s\)/);
+    await expect(page.getByTestId('ui-toast')).toContainText('Disband cancelled', { timeout: 16_000 });
     await expect(page.locator('[data-testid="btn-disband"]').filter({ hasText: 'Confirm?' })).toHaveCount(0);
     expect(await alive(page, id)).toBe(true);
     await ctx.close();

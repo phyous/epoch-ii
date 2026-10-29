@@ -156,3 +156,16 @@ test('b229 lows: the starting Warrior says why it has no home city; "Treasury em
   });
   expect(msg).toMatch(/raise taxes \(Tax Rates\)/);
 });
+
+test('b229 #10: the Disband Confirm countdown holds while the pointer rests on it', async ({ page }) => {
+  await load(page, B184_2(), 75);
+  await selectUnit(page, 36);
+  const vis = page.locator('[data-action="disband"]:visible');
+  if (!(await vis.count())) await page.getByTestId('btn-sheet-more').click();
+  await vis.first().click();
+  const secs = async () => Number(/\((\d+)s\)/.exec((await vis.first().textContent()) ?? '')?.[1] ?? NaN);
+  const s0 = await secs();
+  await vis.first().hover();
+  await page.waitForTimeout(4000);
+  expect(await secs()).toBeGreaterThanOrEqual(s0 - 1);
+});

@@ -874,7 +874,7 @@ for (const vp of VIEWPORTS) {
         }
         const p = await centre('[data-testid="btn-disband"]:visible');
         await tap(p);
-        await expect(page.locator('[data-testid="btn-disband"]:visible').first()).toContainText(/Confirm\? \([78]s\)/);
+        await expect(page.locator('[data-testid="btn-disband"]:visible').first()).toContainText(/Confirm\? \(1[12]s\)/);
         await page.waitForTimeout(gap);
         await tap(p);
         await expect.poll(() => page.evaluate((id) => (window as unknown as W).__epochGame.units.some((u: any) => u.id === id), id), { message: 'disbanded by the one Confirm press', timeout: 2000 }).toBe(false);

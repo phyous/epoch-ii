@@ -746,6 +746,7 @@ export class App {
   disbandPress: number | null = null;
   joinPress: number | null = null;
   sciencePickerReopenQueued = false;
+  disbandTickAt = 0;
   joinClickSwallowUntil = 0;
   disbandClickSwallowUntil = 0;
   /** REPORT-SUMMARY-REPEATS (b226): advisor warnings standing when the last report was built. */
@@ -2388,6 +2389,10 @@ export class App {
       return;
     }
     const armed = this.disbandArmedId !== null && this.game?.selectedUnitId === this.disbandArmedId;
+    // DISBAND-COUNTDOWN-HOVER (b229 #10): the countdown holds while the pointer rests on Confirm.
+    const now = performance.now();
+    if (armed && this.disbandTickAt > 0 && this.disbandConfirmHovered()) this.disbandArmUntil += now - this.disbandTickAt;
+    this.disbandTickAt = armed ? now : 0;
     this.root.querySelectorAll<HTMLElement>('[data-action="disband"]').forEach((b) => {
       const label = b.querySelector('.act-label');
       if (!label) return;
@@ -2411,6 +2416,12 @@ export class App {
    *  (a player who reads the button, or a screenshot-paced click, then clicks it once); the
    *  countdown runs out to a plain 'Confirm?' that waits until the pointer leaves. */
   lapseDisbandArm(): void {
+    // b229 #10: time held under the pointer is given back once it leaves.
+    const left = this.disbandArmUntil - performance.now();
+    if (left > 50 && !this.disbandConfirmHovered()) {
+      this.disbandArmTimer = window.setTimeout(() => this.lapseDisbandArm(), left);
+      return;
+    }
     if (this.disbandConfirmHovered()) {
       this.disbandArmTimer = window.setTimeout(() => this.lapseDisbandArm(), 250);
       this.syncDisbandCountdown();
