@@ -272,3 +272,23 @@ test('b230 R2 WARS-VS-BARBARIANS: with WARS 0 the Military advisor does not say 
   await expect(mil).toContainText('No wars with other civilizations (Barbarians are always hostile)');
   await expect(mil).not.toContainText('At war with');
 });
+
+test('b230 R1 IDLE-AFTER-LATER: a city put off with Later stays off the button and each turn report lists it with Open city', async ({ page }) => {
+  await load(page, fx('b184-12-end.export.json.gz'), 275);
+  const id = await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game, pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId === pid && x.name === 'Sumer') ?? g.cities.find((x: any) => x.civId === pid);
+    c.production = null; a.prodDeferredTurn.set(c.id, g.turn); a.dismissProductionPickerGate?.(); a.hideOverlay?.(); a.updateHUD();
+    return c.id as number;
+  });
+  expect(await page.evaluate(() => (window as any).__epochApp.nextAction().state)).not.toBe('production');
+  const name = await page.evaluate((i) => (window as any).__epochGame.cities.find((c: any) => c.id === i).name, id);
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => { const a = (window as any).__epochApp; a.autoChooseProduction = () => {}; a.maybeShowProductionPicker = () => false; });
+    await endTurn(page);
+    const rep = page.getByTestId('turn-report');
+    await expect(rep).toContainText(`${name} is idle: choose production`);
+  }
+  await page.getByTestId('turn-report').locator('[data-testid="turn-report-open-city"]').first().click();
+  await expect.poll(() => page.evaluate(() => (window as any).__epochApp.screen)).toBe('city');
+});

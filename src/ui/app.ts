@@ -6407,8 +6407,10 @@ export class App {
     const idleNow = g.cities.filter((c) => c.civId === g.config.playerCivId && !c.production);
     for (const id of [...this.idleSince.keys()]) if (!idleNow.some((c) => c.id === id)) this.idleSince.delete(id);
     for (const c of idleNow) if (!this.idleSince.has(c.id)) this.idleSince.set(c.id, this.prodDeferredTurn.get(c.id) ?? turn);
-    const due = idleNow.filter((c) => { const d = turn - this.idleSince.get(c.id)!; return d > 0 && d % 5 === 0; });
-    if (due.length) picks.push({ text: `Idle: ${due.map((c) => c.name).join(', ')} ${due.length === 1 ? 'has' : 'have'} nothing in production.`, kind: 'city', x: due[0]!.x, y: due[0]!.y, cityId: due[0]!.id });
+    // b230 R1: Later stops the city heading the End Turn button (b213), so the report names it
+    // on every turn it stays idle, one line per city with an Open city link.
+    const due = idleNow.filter((c) => turn - this.idleSince.get(c.id)! > 0);
+    for (const c of due) picks.push({ text: `${c.name} is idle: choose production`, kind: 'city', x: c.x, y: c.y, cityId: c.id });
     // Look-ahead warnings (treasury, upkeep, starvation, disorder causes) lead the report.
     for (const w of this.foresightWarnings({ throttle: true }).reverse()) {
       if (seen.has(w.text)) continue;
@@ -6609,7 +6611,7 @@ export class App {
               if (pv === undefined && i > 0 && prior !== undefined) return `<li class="turn-report-sec muted" data-testid="turn-report-sec-now">Turn ${turn}</li>`;
               return '';
             })()}<li><button type="button" class="turn-report-item log-kind-${p.kind}${(p as { card?: boolean }).card ? ' turn-report-battle' : ''}" data-report-idx="${i}" data-testid="${(p as { card?: boolean }).card ? 'turn-report-battle' : 'turn-report-item'}" ${p.x === undefined ? 'data-no-jump' : ''}${(p as { work?: boolean }).work ? ' data-work' : ''}>
-              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${(p as { cityId?: number }).cityId !== undefined && /supporting its units, none to spare|cannot pay unit upkeep| is starving \(| cannot grow \(/.test(p.text) ? `<span class="turn-report-fix" role="button" tabindex="0" data-report-open-city data-testid="turn-report-open-city" title="${/ is starving \(| cannot grow \(/.test(p.text) ? 'Open the city to move workers or rearrange its tiles' : 'Open the city to see the units it supports and rehome or disband one'}">Open city</span>` : ''}${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
+              <span class="turn-report-dot" aria-hidden="true"></span><span class="turn-report-text">${escAttr(p.text)}${(p as { sub?: string }).sub ? `<span class="turn-report-sub">${escAttr((p as { sub?: string }).sub!)}</span>` : ''}</span>${(p as { cityId?: number }).cityId !== undefined && /supporting its units, none to spare|cannot pay unit upkeep| is starving \(| cannot grow \(| is idle: choose production/.test(p.text) ? `<span class="turn-report-fix" role="button" tabindex="0" data-report-open-city data-testid="turn-report-open-city" title="${/ is idle: choose production/.test(p.text) ? 'Open the city to choose what it builds' : / is starving \(| cannot grow \(/.test(p.text) ? 'Open the city to move workers or rearrange its tiles' : 'Open the city to see the units it supports and rehome or disband one'}">Open city</span>` : ''}${p.x !== undefined ? `<span class="turn-report-go" aria-hidden="true">${glyph('next')}</span>` : ''}
             </button></li>`
           )
           .join('')}

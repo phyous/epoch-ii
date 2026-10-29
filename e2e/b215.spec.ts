@@ -70,7 +70,7 @@ test.describe('QUIET-YEAR-WITH-WARNING', () => {
     await base(page);
     const t = await report(page, `const c = g.cities.find((x) => x.civId === g.config.playerCivId && x.name === 'Pompeii') || g.cities.find((x) => x.civId === g.config.playerCivId); c.production = null; a.prodDeferredTurn.set(c.id, g.turn - 1); return [];`);
     expect(t).not.toMatch(/A quiet year/);
-    expect(t).toMatch(/Idle: .* nothing in production/);
+    expect(t).toMatch(/is idle: choose production|Idle: .* nothing in production/);
   });
   test('a standing advisor warning (no spare shields) is not a quiet year', async ({ page }) => {
     await base(page);
@@ -81,7 +81,7 @@ test.describe('QUIET-YEAR-WITH-WARNING', () => {
   });
 });
 
-test('IDLE-CITY-REMINDER: first reminder 5 turns after Later, per city', async ({ page }) => {
+test('IDLE-CITY-REMINDER (b230 R1: every turn after Later, per city)', async ({ page }) => {
   await base(page);
   const r = await page.evaluate(() => {
     const a = (window as any).__epochApp; const g = a.game;
@@ -95,11 +95,11 @@ test('IDLE-CITY-REMINDER: first reminder 5 turns after Later, per city', async (
     const out: Record<number, boolean> = {};
     for (const t of [757, 760, 761, 765, 766]) {
       a.showTurnReport([], t);
-      out[t] = /Idle: /.test(document.querySelector('[data-testid="turn-report"]')!.textContent ?? '');
+      out[t] = / is idle: choose production/.test(document.querySelector('[data-testid="turn-report"]')!.textContent ?? '');
     }
     return out;
   });
-  expect(r).toEqual({ 757: false, 760: false, 761: true, 765: false, 766: true });
+  expect(r).toEqual({ 757: true, 760: true, 761: true, 765: true, 766: true });
 });
 
 test('RESEARCH-GATE-PILL: the End turn pill stays at a research gate and says Choose research first', async ({ page }) => {
