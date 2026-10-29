@@ -465,3 +465,21 @@ test('b230 HUD-VS-TURNEND: with a starving taxman layout the HUD forecast is wha
   const r1 = await page.evaluate(() => { const g = (window as any).__epochGame; const c = g.cities.find((x: any) => x.name === 'Babylon'); return { gold: g.playerCiv.gold, sp: JSON.stringify(c.specialists) }; });
   expect(r1.gold - r0.gold, r0.dbg).toBe(r0.net);
 });
+
+test('b230 WONDER-OBSOLETE-REASON: an obsolete wonder row says which known advance made it obsolete', async ({ page }) => {
+  await load(page, fx('b184-16-end.export.json.gz'), 375);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game;
+    g.lostWonders = [];
+    const civ = g.civs.find((c: any) => c.id === g.config.playerCivId);
+    if (!civ.techs.includes('flight')) civ.techs.push('flight');
+    const city = g.cities.find((c: any) => c.name === 'Babylon');
+    city.production = null;
+    g.playerProductionIdleQueue = [{ cityId: city.id, finishedId: 'idle', finishedName: '' }];
+    a.productionPickerSelected = null;
+    a.productionPickerTab = 'wonders';
+    a.showProductionPicker();
+  });
+  await page.locator('[data-prod-pick-tab="wonders"]').click();
+  await expect(page.getByTestId('prod-pick-colossus')).toContainText('Obsolete: Flight known');
+});

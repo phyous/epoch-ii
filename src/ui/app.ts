@@ -5518,6 +5518,15 @@ export class App {
   }
 
   /** Empire income per turn: city gold minus building upkeep (engine formulas). */
+  /** WONDER-OBSOLETE-REASON (b230): 'Obsolete: Flight known' for a wonder whose effect a known advance has ended. */
+  wonderObsoleteNote(civId: number, id: string): string {
+    const g = this.game;
+    const b = BUILDINGS.find((x) => x.id === id);
+    const civ = g?.civs[civId];
+    if (!b?.wonder || !b.obsoleteBy || !civ || !Array.isArray(civ.techs) || !civ.techs.includes(b.obsoleteBy)) return '';
+    return `Obsolete: ${getTech(b.obsoleteBy)?.name ?? b.obsoleteBy} known (no effect for us)`;
+  }
+
   netGold(): { income: number; upkeep: number; net: number; coinage: number } {
     const g = this.game;
     if (!g) return { income: 0, upkeep: 0, net: 0, coinage: 0 };
@@ -11319,7 +11328,8 @@ export class App {
                       const icon = `<span class="bld-icon wonder-art prod-wonder-icon" style="${this.buildingIconStyle(id, 32)}"></span>`;
                       const effect = (b.effect || '').replace(/^Wonder:\s*/, '');
                       const r = racers(id);
-                      return prodRow(id, b.name, b.cost, icon, effect, ` prod-wonder${r ? ' contested' : ''}`, r ? `⚑ ${r}` : '');
+                      const obs = this.wonderObsoleteNote(city.civId, id);
+                      return prodRow(id, b.name, b.cost, icon, effect, ` prod-wonder${r ? ' contested' : ''}${obs ? ' prod-obsolete' : ''}`, [obs, r ? `⚑ ${r}` : ''].filter(Boolean).join(' · '));
                     })
                     .join('');
                   const builtKnown = BUILDINGS.filter((b) => b.wonder && worldWonders.has(b.id))
@@ -14893,7 +14903,8 @@ export class App {
       // BUY-SWITCH-PENALTY-WORDING: the switch outcome is never cut off; only the blurb is.
       const refund = sw.refund ? `refunds this turn's purchase (${sw.refund} gold) · ` : '';
       const keeps = sw.penalty ? `keeps ${sw.shields} of ${plural(sw.from, 'shield')} (category change halves them)` : sw.refund ? `keeps the ${plural(sw.from, 'shield')}` : '';
-      const head = coin ? `+${shieldPerTurn} gold/turn` : `${refund}${keeps}`;
+      const obsNote = coin ? '' : this.wonderObsoleteNote(city.civId, id);
+      const head = coin ? `+${shieldPerTurn} gold/turn` : [obsNote, `${refund}${keeps}`].filter(Boolean).join(' · ');
       const room = Math.max(0, 60 - head.length - (head ? 3 : 0));
       const blurbShort = coin ? '' : blurbSafe.length > room ? (room > 8 ? `${blurbSafe.slice(0, room - 1).trimEnd()}…` : '') : blurbSafe;
       const note = coin ? head : [head, blurbSafe].filter(Boolean).join(' · ');
