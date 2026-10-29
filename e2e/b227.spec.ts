@@ -37,3 +37,21 @@ test("b227 #1: the city screen's Units-present Confirm counts down, and a second
   await b.click();
   await expect.poll(() => alive(page, id)).toBe(false);
 });
+
+test('b227 #2: a city that grows into a size it cannot feed says so in one consistent line (Ravenna T712)', async ({ page }) => {
+  await load(page);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const c = g.cities.find((x: any) => x.name === 'Ravenna');
+    // One turn before T712: size 8 with a full-but-one food box.
+    c.size = 8; c.worked = c.worked.slice(0, 8); c.celebrating = false;
+    c.food = 10_000;
+    g.endTurn();
+    const lines = g.logEntries.filter((e: any) => e.turn === g.logTurn() && /Ravenna/.test(e.text)).map((e: any) => e.text);
+    return { size: c.size, lines, warn: a.foresightWarnings().map((w: any) => w.text).filter((t: string) => /Ravenna/.test(t)) };
+  });
+  expect(r.size).toBe(9);
+  const starve = [...r.lines, ...r.warn].find((t: string) => /Ravenna is starving/.test(t));
+  expect(starve, JSON.stringify(r)).toBeTruthy();
+  expect(starve).toMatch(/Ravenna is starving \(-\d+ food\/turn\) since it grew to size 9: .* shrink back to size 8 in \d+ turns/);
+});

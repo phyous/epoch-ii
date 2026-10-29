@@ -7127,6 +7127,8 @@ export class Game {
    */
   foodAtTurnEnd = new Map<number, number>();
   newlyStarving = new Set<number>();
+  /** b227 #2: our cities that grew over the last End Turn → their new size. */
+  grewTo = new Map<number, number>();
 
   /**
    * TURN-REARRANGE-STARVES-CITY — the turn's check of a city's citizen layout. Every turn-time
@@ -7987,6 +7989,7 @@ export class Game {
     this.playerLossDisbands = [];
     this.foodAtTurnEnd.clear();
     this.newlyStarving.clear();
+    this.grewTo.clear();
     sfxEndTurn();
     // Re-bind combat/economy hooks to this game (several Game objects may exist in tests/sims).
     this.installRules();
@@ -8526,6 +8529,7 @@ export class Game {
       city.size += 1;
       this.withNeighbourHolds(city, city, () => arrangeOnGrowth(city, this.map!));
       this.log(`${city.name} celebrates and grows to size ${city.size} (rapture).`, 'city', city);
+      if (city.civId === this.config.playerCivId) this.grewTo.set(city.id, city.size);
       if (city.civId === this.config.playerCivId) sfxCityGrowth();
     } else if (city.food >= needed) {
       if (canGrow(city)) {
@@ -8534,6 +8538,7 @@ export class Game {
         city.food = Math.min(city.food, foodNeeded(city) - 1);
         this.withNeighbourHolds(city, city, () => arrangeOnGrowth(city, this.map!));
         this.log(`${city.name} grew to size ${city.size}.`, 'city', city);
+        if (city.civId === this.config.playerCivId) this.grewTo.set(city.id, city.size);
         if (city.civId === this.config.playerCivId) sfxCityGrowth();
       } else {
         city.food = needed - 1;
@@ -10457,6 +10462,7 @@ export class Game {
     g.cityIndex = null;
     g.foodAtTurnEnd = new Map();
     g.newlyStarving = new Set();
+    g.grewTo = new Map();
     // LOG-DIPLOMACY-HISTORY-LOST: saves before treaty history know today's status but not
     // when it began — record it with no turn (the card then shows nothing, not a wrong turn).
     if (!g.treatySince || typeof g.treatySince !== 'object' || Array.isArray(g.treatySince)) {

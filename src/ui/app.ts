@@ -5553,7 +5553,12 @@ export class App {
         // SIZE1-STARVING-FALSE: a size-1 city with no Settlers to disband cannot starve — it
         // only cannot grow (as Auto-assign and the city screen say), told once, not each turn.
         const stalled = !foodUnit && c.size <= 1;
-        const head = stalled ? `${c.name} cannot grow (${net} food/turn)` : `${c.name} is starving (${net} food/turn)`;
+        // RAVENNA-GREW-AND-STARVES (b227 #2): a city that just grew into a size it cannot feed
+        // says so, instead of "grew to size 9" beside a bare "is starving" on the same turn.
+        const grew = !stalled && g.grewTo?.get(c.id) === c.size && c.size > 1;
+        const head = stalled
+          ? `${c.name} cannot grow (${net} food/turn)`
+          : `${c.name} is starving (${net} food/turn)${grew ? ` since it grew to size ${c.size}` : ''}`;
         // STARVE-WARN-SIZE1-NEVER-SHRINKS: the engine only shrinks a city above size 1
         // (a size-1 city's granary just stays empty), so it is said once the box is empty.
         // Look-ahead like the treasury warning: up to 5 turns out.
@@ -5577,7 +5582,9 @@ export class App {
         const tail = foodUnit
           ? `${foodWho} will be disbanded ${when}`
           : c.size > 1
-            ? `it will shrink ${when}`
+            ? grew
+              ? `it will shrink back to size ${c.size - 1} ${when}`
+              : `it will shrink ${when}`
             : 'at size 1 it does not shrink';
         const fed = g.bestLayoutFood(c) >= 0;
         let cause = '';
