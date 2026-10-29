@@ -3116,10 +3116,16 @@ export class App {
     return pv && pv.kind !== 'blocked' ? { x: raw.x, y: raw.y } : t;
   }
 
+  private gotoPressAt = -1e9;
+
   onMapTap(e: PointerEvent): void {
     const g = this.game;
     if (!g || this.screen !== 'playing') return;
     if (this.overMapBanner(e.clientX, e.clientY)) return;
+    // GOTO-ONTO-CITY: the tap that aims a Goto may be the first half of a double click;
+    // the second half is not a fresh tap on the (own city) tile, and no dblclick opens it.
+    if (this.gotoMode || this.gotoPreview) this.gotoPressAt = performance.now();
+    else if (performance.now() - this.gotoPressAt < 500) return;
     const t = this.pressTile(e);
     if (!t) return;
     if (this.targetMode) {
@@ -4553,6 +4559,7 @@ export class App {
     if (this.overMapBanner(e.clientX, e.clientY)) return;
     // PANEL-X-CLICKTHROUGH-MAP: a double click whose first click closed a panel.
     if (mapShieldBlocksFollowUp(e.clientX, e.clientY)) return;
+    if (this.gotoMode || this.gotoPreview || performance.now() - this.gotoPressAt < 800) return;
     const tile = this.tileFromClient(e.clientX, e.clientY);
     if (!tile) return;
     const city = g.cityAt(tile.x, tile.y);

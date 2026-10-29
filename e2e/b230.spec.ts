@@ -205,3 +205,28 @@ test('b230 NEXT-UNIT-SILENT: Next unit walks every unit needing orders, not two 
   }
   expect(seen.size).toBe(n);
 });
+
+test('b230 GOTO-ONTO-CITY: Goto aimed at one of our cities sets the Goto, it does not open the city screen', async ({ page }) => {
+  await load(page, fx('qa195-t203.export.json.gz'), 203);
+  const t = await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game, pid = g.config.playerCivId;
+    const u = g.units.find((x: any) => x.id === 360);
+    const c = g.cities.filter((x: any) => x.civId === pid && (x.x !== u.x || x.y !== u.y)).sort((p: any, q: any) => (Math.abs(p.x - u.x) + Math.abs(p.y - u.y)) - (Math.abs(q.x - u.x) + Math.abs(q.y - u.y)))[0];
+    g.selectedUnitId = u.id; g.cameraX = Math.round((u.x + c.x) / 2); g.cameraY = Math.round((u.y + c.y) / 2);
+    a.updateHUD(); a.renderActionBar(); a.requestRender?.();
+    return { x: c.x, y: c.y };
+  });
+  await page.waitForTimeout(300);
+  await page.locator('[data-action="goto"]:visible').first().click();
+  const pt = await page.evaluate(([tx, ty]) => {
+    const w = window as any; const g = w.__epochGame; const r = w.__epochApp.renderer;
+    const s = r.tileToScreen(tx, ty, g.cameraX, g.cameraY, g.zoom, r.viewW / 2, r.viewH / 2 + 20);
+    const rect = r.canvas.getBoundingClientRect();
+    return { x: rect.left + s.x, y: rect.top + s.y };
+  }, [t.x, t.y]);
+  await page.mouse.dblclick(pt.x, pt.y);
+  await page.waitForTimeout(600);
+  const r = await page.evaluate(() => { const a = (window as any).__epochApp, g = a.game; const u = g.units.find((x: any) => x.id === 360); return { screen: a.screen, goto: !!g.hasActiveGoto(u) || u.movesLeft === 0 }; });
+  expect(r.screen).toBe('playing');
+  expect(r.goto).toBe(true);
+});
