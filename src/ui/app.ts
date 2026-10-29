@@ -11271,7 +11271,14 @@ export class App {
         : 'Nothing is being built. Choose what to make next.';
     // BUY-UNSUPPORTABLE-UNIT: a unit build the city could not support once finished says so
     // here too (the same line the Buy dialog leads with).
-    const supportWarn = prodU ? g.unitSupportWarning(city, prodU.id) : '';
+    let supportWarn = prodU ? g.unitSupportWarning(city, prodU.id) : '';
+    // POMPEII-UPKEEP-CONTRADICTS (b226): beside "spends all N shields supporting its units …
+    // nothing is disbanded while it keeps them", the Buy dialog's "can't be supported and will
+    // be disbanded next turn" read as if a unit kept now were going. The build never finishes
+    // at 0 shields a turn; only buying it would: the line says so.
+    if (supportWarn && prodU && g.upkeepAtRiskText(city)) {
+      supportWarn = `${prodU.name} never finishes at 0 shields a turn. If you buy it: ${supportWarn.replace(/ (will be|would be) disbanded next turn/, ' would be disbanded the turn after')}`;
+    }
     const projPct = coinage ? 0 : pctOf(Math.min(perTurn, Math.max(0, prodCost - shields)), prodCost);
     const buildSec = `<section class="city-sec city-now storage-box prod-box" data-tab="production" data-testid="yield-shields">
         <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate"${shieldNet < 0 ? ' class="yield-neg"' : ''}>${shieldNetText}</span> ${nounFor(Math.abs(shieldNet), 'shield')}/turn ${upkeepLine}${wasteLine}</span></div>

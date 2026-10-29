@@ -85,3 +85,17 @@ test("b226 #3: the turn report's advisor summary lines are said once, and again 
   expect(r[2]).toMatch(/3 cities without a garrison/);
   expect(r[2]).not.toMatch(/no spare shields/);
 });
+
+test("b226 #4: Pompeii's two shield-support warnings agree (the Rifleman build never finishes; only buying it would cost a unit)", async ({ page }) => {
+  await load703(page);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const c = g.cities.find((x: any) => x.name === 'Pompeii');
+    c.production = 'rifleman';
+    a.openCityById(c.id);
+  });
+  const body = page.getByTestId('city-modal');
+  await expect(body).toContainText('Pompeii spends all 1 shield supporting its units');
+  await expect(body).toContainText('Rifleman never finishes at 0 shields a turn. If you buy it: Pompeii makes 1 shield, upkeep would be 2');
+  await expect(body).not.toContainText('disbanded next turn');
+});
