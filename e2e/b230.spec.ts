@@ -248,3 +248,18 @@ test('b230 FALSE-CASUALTY-WARN (b184-13 T300 -> T301): one quiet turn does not r
   const t = await page.evaluate(() => (document.querySelector('[data-testid="turn-report"]') as HTMLElement | null)?.innerText ?? '');
   expect(t).not.toMatch(/Casualties: \d+ units? lost/);
 });
+
+test('b230 BARB-NEAR-UNDEFENDED: a city with no defender and Barbarians 2 tiles away gets a warning', async ({ page }) => {
+  await load(page, fx('b184-12-end.export.json.gz'), 275);
+  const name = await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game, pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId === pid && x.name !== 'Babylon');
+    for (const u of g.units) if (u.civId === pid && u.x === c.x && u.y === c.y) u.hp = 0;
+    g.units = g.units.filter((u: any) => !(u.civId === pid && u.x === c.x && u.y === c.y));
+    const barb = g.civs.find((x: any) => x.isBarbarian)?.id ?? 0;
+    g.spawnUnit(barb, 'warrior', c.x + 2, c.y);
+    return c.name as string;
+  });
+  const w = await page.evaluate(() => (window as any).__epochApp.foresightWarnings().map((x: any) => x.text as string));
+  expect(w.join(' | ')).toMatch(new RegExp(`${name} has no defender.*Barbarian`));
+});

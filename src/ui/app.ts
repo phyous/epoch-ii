@@ -5586,6 +5586,20 @@ export class App {
       const y = calcCityYield(c, g.map, civ, g.capitalDistance(c), g.cities);
       // UPKEEP-DISBANDS-NEW-UNIT / UPKEEP-DISBANDS-LAST-DEFENDER: the units processCity will
       // actually disband, from the plan End Turn itself follows (Game.cityUpkeepPlan).
+      // BARB-NEAR-UNDEFENDED (b230): a city with no defender inside and a Barbarian unit within
+      // 3 tiles is said first (Ashur, founded T198 with raiders in sight, got no word).
+      {
+        const defended = g.units.some((u) => u.civId === civ.id && u.x === c.x && u.y === c.y && g.getUnitType(u.typeId).defense > 0 && !g.getUnitType(u.typeId).settler);
+        if (!defended) {
+          let near: { d: number; name: string } | null = null;
+          for (const u of g.units) {
+            if (u.civId !== BARBARIAN_CIV_ID && !g.civs[u.civId]?.isBarbarian) continue;
+            const d = cheb(g.map, u.x, u.y, c.x, c.y);
+            if (d <= 3 && (!near || d < near.d)) near = { d, name: g.getUnitType(u.typeId).name };
+          }
+          if (near) urgent.push({ text: `${c.name} has no defender and a Barbarian ${near.name} is ${near.d} tile${near.d === 1 ? '' : 's'} away. Move a unit in or build a defender.`, x: c.x, y: c.y, cityId: c.id });
+        }
+      }
       const plan = plans.get(c);
       if (plan?.deficit) {
         // STARVE-WARN-REPEATS (b212): the same "spends all N shields … is disbanded" line is
