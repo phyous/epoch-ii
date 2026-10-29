@@ -382,3 +382,24 @@ test('b230 ENDTURN-NOW-STALL: after Menu > End Turn Now, a pointer resting on a 
   await page.mouse.move(card.x + 1, card.y + 1);
   await expect(page.locator('[data-testid="moment-layer"].mo-k-tech')).toBeVisible({ timeout: 15_000 });
 });
+
+test('b230 WONDER-LOST-OFFERED (T2): a wonder lost with its city is greyed out with the reason, and a disabled Begin says why', async ({ page }) => {
+  await load(page, fx('b184-16-end.export.json.gz'), 375);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game;
+    const city = g.cities.find((c: any) => c.name === 'Babylon');
+    city.production = null;
+    g.playerProductionIdleQueue = [{ cityId: city.id, finishedId: 'idle', finishedName: '' }];
+    a.productionPickerSelected = null;
+    a.productionPickerTab = 'wonders';
+    a.showProductionPicker();
+  });
+  await page.locator('[data-prod-pick-tab="wonders"]').click();
+  const row = page.getByTestId('prod-pick-colossus');
+  await expect(row).toBeVisible();
+  await expect(row).toBeDisabled();
+  await expect(page.getByTestId('prod-pick-why-colossus')).toContainText('lost when its city was destroyed');
+  await page.evaluate(() => { const a = (window as any).__epochApp; a.productionPickerSelected = null; a.showProductionPicker(); });
+  await expect(page.getByTestId('production-begin')).toBeDisabled();
+  await expect(page.getByTestId('production-begin-why')).toContainText('Choose something');
+});

@@ -14823,8 +14823,14 @@ export class App {
     const bldOnly = !city.production && bldOnly0.includes('coinage') && g.cityNetShields(city, g.cityYield(city), 'coinage') > 0 ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
     const wonderOnly = buildings.filter((id) => {
       const b = BUILDINGS.find((x) => x.id === id);
-      return b?.wonder && !worldWonders.has(id);
+      return b?.wonder && !worldWonders.has(id) && g.cityCanProduce(city, id);
     });
+    // WONDER-LOST-OFFERED (b230 T2): a wonder lost with its city (Colossus, T360) was still
+    // offered and Begin Production silently did nothing. Wonders the city cannot build are
+    // shown greyed out with the reason, as in Civ II, and cannot be picked.
+    const wonderBlocked = unlockedBuildings(civ)
+      .filter((id) => BUILDINGS.find((x) => x.id === id)?.wonder && !cityBlds.includes(id) && !wonderOnly.includes(id))
+      .map((id) => ({ id, why: g.worldProductionBlock(city, id) ?? (worldWonders.has(id) ? 'Already built elsewhere.' : 'Cannot be built here.') }));
 
     // Validate selection still available
     const allIds = [...units, ...bldOnly, ...wonderOnly];
@@ -14954,6 +14960,11 @@ export class App {
             return row(id, b.name, b.cost, b.effect || '');
           })
           .join('') || '<span class="muted">No wonders available</span>';
+      rows += wonderBlocked
+        .map(({ id, why }) => `<button type="button" class="science-pick-row is-unavailable" data-testid="prod-pick-${id}" data-prod-blocked="${id}" disabled aria-disabled="true" title="${escAttr(why)}" style="opacity:.5;display:grid;grid-template-columns:40px 1fr;column-gap:10px">
+          <span aria-hidden="true"></span><span class="science-pick-main" style="grid-column:2"><span class="science-pick-name">${escAttr(BUILDINGS.find((x) => x.id === id)!.name)}</span><span class="science-pick-meta">Unavailable</span></span>
+          <span class="science-pick-blurb" style="grid-column:2" data-testid="prod-pick-why-${id}">${escAttr(why)}</span></button>`)
+        .join('');
     } else {
       rows =
         bldOnly
@@ -14997,7 +15008,7 @@ export class App {
           <div class="btn-row science-picker-actions">
             <button type="button" class="btn btn--secondary" data-testid="production-later" title="Decide later (Esc)">Later</button>
             <button type="button" class="advisor-deep-link" data-testid="production-open-city">Open City…</button>
-            <button type="button" class="menu-btn-primary" data-testid="production-begin"${canBegin ? '' : ' disabled'}>Begin Production</button>
+            <button type="button" class="menu-btn-primary" data-testid="production-begin"${canBegin ? '' : ` disabled title="Choose something to build first."`}>Begin Production</button>${canBegin ? '' : '<span class="muted" data-testid="production-begin-why">Choose something to build first.</span>'}
           </div>
         </div>
       </div>`;
