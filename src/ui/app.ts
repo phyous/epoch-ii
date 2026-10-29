@@ -107,6 +107,7 @@ import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
 import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount, unitPlural } from '../game/plural';
+import { eraName } from '../game/techFlavor';
 import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, commodityKnown, routesOf } from '../game/trade';
@@ -11940,7 +11941,7 @@ export class App {
     const bandsHtml = bands
       .map(
         (b) =>
-          `<div class="tech-era-band era-${b.era}" style="left:${b.from * layout.colW + 16}px;width:${(b.to - b.from + 1) * layout.colW - 8}px;height:${layout.height}px"><span class="tech-era-label">${b.era} age</span></div>`
+          `<div class="tech-era-band era-${b.era}" style="left:${b.from * layout.colW + 16}px;width:${(b.to - b.from + 1) * layout.colW - 8}px;height:${layout.height}px"><span class="tech-era-label">${eraName(b.era)}</span></div>`
       )
       .join('');
 
@@ -12051,7 +12052,7 @@ export class App {
                   <div class="tech-detail-head">
                     <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
                     <button type="button" class="pedia-help" data-pedia-open="${selectedTech.id}" data-testid="tech-pedia-btn" title="Open ${escAttr(selectedTech.name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(selectedTech.name)}">?</button>
-                    <span class="tech-detail-era">${selectedTech.era}</span>
+                    <span class="tech-detail-era" data-testid="tech-detail-era" title="Era">${eraName(selectedTech.era)}</span>
                   </div>
                   <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${researchCostText(this.treeCostLabel(civ, selectedTech.id), turnsN, ' at current rate')} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
                 </div>

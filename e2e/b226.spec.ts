@@ -176,3 +176,17 @@ test('b226 #7: research overflow as in Civ II: the completing city’s surplus i
   expect(r.picked).not.toBeNull();
   expect(r.after).toBe(25);
 });
+
+test("b226 #8: the tech tree's era pill names the era as its column does ('Modern Age')", async ({ page }) => {
+  await load703(page);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp;
+    a.techSelectedId = 'computers';
+    a.showTech();
+  });
+  const pill = page.getByTestId('tech-detail-era');
+  await expect(pill).toHaveText('Modern Age');
+  const cols = await page.locator('.tech-era-label').allInnerTexts();
+  expect(cols.map((t) => t.toLowerCase())).toContain('modern age');
+  expect((await pill.innerText()).toLowerCase()).toBe('modern age');
+});
