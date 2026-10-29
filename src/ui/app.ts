@@ -9312,6 +9312,9 @@ export class App {
   worldEventBlocked(): boolean {
     const vis = (el: Element | null) => !!el && el.isConnected && !el.classList.contains('hidden') && (el as HTMLElement).getClientRects().length > 0;
     if (vis(this.root.querySelector('[data-testid="overlay"]'))) return true;
+    // CLIMATE-OVER-REPORT (b228): it opened over the open Turn 737 report too; it waits for
+    // the report to close (it still covers the small advisor card, which yields to it).
+    if (vis(this.root.querySelector('[data-testid="turn-report"]'))) return true;
     if ([...this.root.querySelectorAll('.confirm-layer')].some((l) => vis(l) && (l as HTMLElement).dataset.testid !== 'world-event-card')) return true;
     return false;
   }
@@ -11119,7 +11122,8 @@ export class App {
                     .join('');
                   const bldOnly0 = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
                   // IDLE-COINAGE (b224): an idle city sees Coinage first, not buried at the bottom.
-                  const bldOnly = !city.production && bldOnly0.includes('coinage') ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
+                  // COINAGE-ZERO-FIRST (b228): only when it would make gold (not '+0 gold/turn').
+                  const bldOnly = !city.production && bldOnly0.includes('coinage') && g.cityNetShields(city, g.cityYield(city), 'coinage') > 0 ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
                   const wonderOnly = buildings.filter((id) => {
                     const b = BUILDINGS.find((x) => x.id === id);
                     return b?.wonder && !worldWonders.has(id);
@@ -11678,7 +11682,7 @@ export class App {
             BUILDINGS.find((b) => b.id === prodId)?.name ??
             prodId;
           g.statusMessage = `${city.name} producing ${chosenName}.`;
-          if (this.zeroShieldReason(city)) this.showToast(`⚠ ${chosenName} in ${city.name} will never finish. ${this.zeroShieldReason(city)}`);
+          if (!BUILDINGS.find((b) => b.id === prodId)?.coinage && this.zeroShieldReason(city)) this.showToast(`⚠ ${chosenName} in ${city.name} will never finish. ${this.zeroShieldReason(city)}`);
           // Choosing from city satisfies the idle production gate for this city
           if (this.productionPickerGate && this.productionPickerCityId === city.id) {
             this.dismissProductionPickerGate();
@@ -14077,7 +14081,8 @@ export class App {
       prodId;
     g.statusMessage = `${city.name} producing ${prodName}.`;
     // ZERO-SHIELD-BEGIN (b214): a build started with no shields coming in never finishes; say so.
-    const zero = this.zeroShieldReason(city);
+    // COINAGE-NEVER-FINISH (b228): Coinage never completes by design; no 'will never finish'.
+    const zero = BUILDINGS.find((b) => b.id === prodId)?.coinage ? '' : this.zeroShieldReason(city);
     if (zero) {
       g.statusMessage = `${city.name} producing ${prodName}, but it will never finish: ${zero}`;
       this.showToast(`⚠ ${prodName} in ${city.name} will never finish. ${zero}`);
@@ -14577,7 +14582,8 @@ export class App {
     );
     const bldOnly0 = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
     // IDLE-COINAGE (b224): an idle city sees Coinage first, not buried at the bottom.
-    const bldOnly = !city.production && bldOnly0.includes('coinage') ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
+    // COINAGE-ZERO-FIRST (b228): only when it would make gold (not '+0 gold/turn').
+    const bldOnly = !city.production && bldOnly0.includes('coinage') && g.cityNetShields(city, g.cityYield(city), 'coinage') > 0 ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
     const wonderOnly = buildings.filter((id) => {
       const b = BUILDINGS.find((x) => x.id === id);
       return b?.wonder && !worldWonders.has(id);

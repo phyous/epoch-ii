@@ -48,3 +48,74 @@ test('b228: a report line unchanged from last turn is not badged "this turn" aga
   expect(all).toContain('a Chinese Engineers unit');
   expect(all).not.toMatch(/a Chinese Engineers(?! unit)/);
 });
+
+const T741 = () => readFileSync(new URL('./fixtures/qa193pr-b183-t741.export.json.gz', import.meta.url));
+const load741 = async (page: Page) => {
+  test.setTimeout(120_000);
+  await loadExport(page, T741(), 741);
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+};
+
+test('b228 #1: the climate card waits for the open turn report to close', async ({ page }) => {
+  await load741(page);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    a.showTurnReport([], g.turn);
+    g.pendingWorldEvent = { kind: 'warming', desert: 2, flooded: 3, nearPlayer: 1, polluted: 80 };
+    a.showWorldEventCard();
+  });
+  await expect(page.getByTestId('turn-report')).toBeVisible();
+  await page.waitForTimeout(800);
+  await expect(page.getByTestId('world-event-card')).toHaveCount(0);
+  await page.evaluate(() => (window as any).__epochApp.hideTurnReport(true));
+  await expect(page.getByTestId('world-event-card')).toBeVisible();
+});
+
+test('b228 #2: Coinage at 0 shields is not listed first and starting it gives no "will never finish" warning', async ({ page }) => {
+  await load741(page);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const toasts: string[] = []; const o = a.showToast.bind(a); a.showToast = (t: string, ...x: any[]) => { toasts.push(String(t)); return o(t, ...x); };
+    const c = g.cities.find((x: any) => x.name === 'Pompeii');
+    const net = g.cityNetShields(c, g.cityYield(c), 'coinage');
+    for (const x of g.cities) if (x.civId === g.config.playerCivId && x !== c && !x.production) x.production = 'coinage';
+    c.production = null;
+    a.showProductionPicker();
+    const rows = [...document.querySelectorAll('[data-testid="production-picker"] [data-prod]')].map((e) => e.getAttribute('data-prod'));
+    const tab = (document.querySelector('[data-testid="production-picker"] [data-prod-pick-tab].on, [data-testid="production-picker"] [data-prod-pick-tab][aria-selected="true"]') as HTMLElement | null)?.dataset.prodPickTab;
+    a.beginProductionFromPicker('coinage');
+    return { net, rows, tab, prod: c.production, toasts };
+  });
+  expect(r.net).toBeLessThanOrEqual(0);
+  expect(r.prod).toBe('coinage');
+  expect(r.rows.length).toBeGreaterThan(0);
+  expect(r.rows[0]).not.toBe('coinage');
+  expect(r.toasts.join('\n')).not.toMatch(/Coinage in Pompeii will never finish/);
+});
+
+test('b228 #3: city Units-present Confirm stays armed while the real mouse keeps moving on it, and the window is 12 s', async ({ page }) => {
+  test.setTimeout(120_000);
+  await load741(page);
+  const id = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const c = g.cities.find((x: any) => g.units.some((u: any) => u.x === x.x && u.y === x.y && u.civId === g.config.playerCivId) && x.civId === g.config.playerCivId);
+    g.selectedCityId = c.id; a.showCity();
+    return g.units.find((u: any) => u.x === c.x && u.y === c.y && u.civId === g.config.playerCivId).id as number;
+  });
+  const b = page.locator(`[data-testid="present-disband"][data-unit-id="${id}"]`);
+  await b.scrollIntoViewIfNeeded();
+  const box = (await b.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down(); await page.mouse.up();
+  await expect(b).toHaveText(/^Confirm \(12s\)$/);
+  // 15 s of small real pointer moves over the button (QA's tool kept nudging the mouse).
+  for (let i = 0; i < 15; i++) {
+    await page.waitForTimeout(1000);
+    const bb = (await b.boundingBox())!;
+    await page.mouse.move(bb.x + bb.width / 2 + (i % 2 ? 3 : -3), bb.y + bb.height / 2, { steps: 3 });
+  }
+  await expect(b).toHaveText('Confirm?');
+  const bb = (await b.boundingBox())!;
+  await page.mouse.click(bb.x + bb.width / 2, bb.y + bb.height / 2);
+  await expect.poll(() => page.evaluate((i) => (window as any).__epochGame.units.some((u: any) => u.id === i), id)).toBe(false);
+});
