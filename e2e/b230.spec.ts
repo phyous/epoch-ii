@@ -483,3 +483,20 @@ test('b230 WONDER-OBSOLETE-REASON: an obsolete wonder row says which known advan
   await page.locator('[data-prod-pick-tab="wonders"]').click();
   await expect(page.getByTestId('prod-pick-colossus')).toContainText('Obsolete: Flight known');
 });
+
+test('b230 RESEARCH-GAP-NO-RESEARCH: between a discovery and its picker the HUD never says No research', async ({ page }) => {
+  await page.addInitScript(() => { (window as any).__epochMoments = 'full'; });
+  await loadExport(page, fx('b184-17-end.export.json.gz'), 400, (d) => { d.civs.find((c: any) => c.id === 6).researchProgress = 9999; });
+  await page.evaluate(() => {
+    (window as any).__epochApp.hideOverlay?.();
+    const w = window as any; w.__sciSeen = [];
+    setInterval(() => { const t = document.querySelector('[data-testid="hud-science"]')?.textContent ?? ''; w.__sciSeen.push(t); }, 50);
+  });
+  await page.waitForTimeout(800);
+  await page.getByTestId('btn-menu').click();
+  await page.getByTestId('menu-endturn-now').click();
+  await expect(page.locator('[data-testid="moment-layer"].mo-k-tech')).toBeVisible({ timeout: 30_000 });
+  const seen: string[] = await page.evaluate(() => (window as any).__sciSeen);
+  expect(seen.some((t) => /Choosing next advance/.test(t))).toBe(true);
+  expect(seen.filter((t) => /No research/.test(t))).toEqual([]);
+});

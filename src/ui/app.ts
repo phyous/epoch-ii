@@ -9335,7 +9335,10 @@ export class App {
       ? civ.researching === 'future_tech'
         ? `Future Tech ${(civ.futureTechs ?? 0) + 1}`
         : TECHS.find((t) => t.id === civ.researching)?.name ?? '—'
-      : 'No research';
+      : // RESEARCH-GAP-NO-RESEARCH (b230): a discovery whose picker is still queued is not 'No research'.
+        g.playerJustDiscovered
+        ? 'Choosing next advance…'
+        : 'No research';
     // HUD-TECH-PILL-TRUNCATED: the pill shows the whole name (it used to cut every name past
     // 14 characters, 'Nuclear Fiss…', at any width). The well sizes to it and the bar's fit
     // levels compact other chips first; CSS ellipsis is the last resort, with the full name
