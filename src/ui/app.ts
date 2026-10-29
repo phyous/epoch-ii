@@ -11461,6 +11461,13 @@ export class App {
         ${city.celebrating ? `<div class="celeb" data-testid="city-wltkd">${escAttr(celebTitle)}!</div>` : ''}
         ${celebHtml}
         ${specialistHtml}
+        ${(() => {
+          // STARVE-FIX-UNDOES-TAXMAN (b230): say before End Turn that this layout will be changed, and what it costs.
+          if (city.civId !== g.config.playerCivId) return '';
+          let fix: { fixesFood: boolean; cost: string } | null = null;
+          try { fix = g.pendingLayoutFix(city); } catch { fix = null; }
+          return fix ? `<div class="city-layout-warn" role="status" data-testid="city-layout-warn">⚠ ${fix.fixesFood ? 'This layout starves the city' : 'This layout cannot pay unit upkeep'}: at End Turn the citizens will be moved${fix.cost ? ` (${escAttr(fix.cost)})` : ''}.</div>` : '';
+        })()}
         ${moodHtml}
       </section>`;
     const garrisonSec = `<section class="city-sec city-garrison" data-tab="units">${unitsPresentHtml(this, city)}</section>`;

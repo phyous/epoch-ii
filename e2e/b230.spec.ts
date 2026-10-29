@@ -425,3 +425,22 @@ test('b230 LOST-WONDER-CONFIRM: no enabled wonder row in the city list leads to 
     await expect.poll(() => page.evaluate(() => (window as any).__epochGame.cities.find((x: any) => x.name === 'Babylon').production), { message: id }).toBe(id);
   }
 });
+
+test('b230 STARVE-FIX-UNDOES-TAXMAN: a starving layout is flagged on the city screen before End Turn, and the rearrangement says what it cost', async ({ page }) => {
+  await load(page, fx('b184-17-end.export.json.gz'), 400);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game;
+    const c = g.cities.find((x: any) => x.name === 'Babylon');
+    c.worked = c.worked.slice(0, 4);
+    c.specialists = { entertainer: 0, taxman: c.size - 4, scientist: 0 };
+    c.food = 20;
+    g.selectedCityId = c.id; a.showCity();
+  });
+  const warn = page.getByTestId('city-layout-warn');
+  await expect(warn).toContainText('This layout starves the city');
+  await expect(warn).toContainText(/taxm[ae]n put to work on the land: -\d+ gold/);
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+  await endTurn(page);
+  const logs = await logTexts(page);
+  expect(logs.find((l) => Number(l.split('|')[0]) >= 400 && l.includes('Babylon: citizens moved to avoid starvation'))).toMatch(/\(.*taxm[ae]n put to work on the land: -\d+ gold.*\)\.$/);
+});

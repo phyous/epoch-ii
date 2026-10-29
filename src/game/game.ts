@@ -7776,12 +7776,14 @@ export class Game {
     return next.food >= 0;
   }
 
-  private governCityLayout(city: City, known?: CityYield): boolean {
+  private governCityLayout(city: City, known?: CityYield): boolean;
+  private governCityLayout(city: City, known: CityYield | undefined, dryRun: true): false | { fixesFood: boolean; cost: string };
+  private governCityLayout(city: City, known?: CityYield, dryRun = false): boolean | { fixesFood: boolean; cost: string } {
     const civ = this.civs[city.civId];
     if (!civ || !civ.alive || civ.isBarbarian || !this.map || !(city.size > 0)) return false;
     ensureWorkedTiles(city, this.map);
     let invalid = false;
-    if (Array.isArray(city.displaced) && city.displaced.length) {
+    if (!dryRun && Array.isArray(city.displaced) && city.displaced.length) {
       const b = this.blockedTiles(city);
       const still: WorkedOffset[] = [];
       for (const o of city.displaced) {
@@ -7818,13 +7820,43 @@ export class Game {
     const fixesFood = cur.food < 0 && (next.food >= 0 || (shrinks(cur) && !shrinks(next)));
     const fixesShields = curShields < 0 && (next.shields ?? 0) >= 0 && next.food >= Math.min(0, cur.food);
     if (!fixesFood && !fixesShields) return false;
+    if (dryRun) return { fixesFood, cost: this.layoutChangeCost(city, trial) };
+    const cost = city.civId === this.config.playerCivId ? this.layoutChangeCost(city, trial) : '';
     city.worked = trial.worked;
     city.specialists = trial.specialists;
     this.refreshCityMood(city);
     if (city.civId === this.config.playerCivId) {
-      this.logQuiet(`${city.name}: citizens moved to ${fixesFood ? 'avoid starvation' : 'pay unit upkeep'}.`, 'city', city);
+      // STARVE-FIX-UNDOES-TAXMAN (b230): the move used to be silent about what it cost (a
+      // taxman put back on a farm took Babylon's +4 gold, T395); the line now says so.
+      this.logQuiet(`${city.name}: citizens moved to ${fixesFood ? 'avoid starvation' : 'pay unit upkeep'}${cost ? ` (${cost})` : ''}.`, 'city', city);
     }
     return true;
+  }
+
+  /** STARVE-FIX-UNDOES-TAXMAN (b230): what replacing the city's layout by `trial` costs, e.g. 'taxman moved to a tile: -4 gold'. */
+  private layoutChangeCost(city: City, trial: City): string {
+    const civ = this.civs[city.civId];
+    if (!civ || !this.map) return '';
+    const y0 = calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities);
+    const y1 = calcCityYield(trial, this.map, civ, this.capitalDistance(city), this.cities);
+    const parts: string[] = [];
+    const sp0 = (city.specialists ?? {}) as unknown as Record<string, number>;
+    const sp1 = (trial.specialists ?? {}) as unknown as Record<string, number>;
+    const moved = ['taxman', 'scientist', 'entertainer']
+      .map((k) => [k, (sp0[k] ?? 0) - (sp1[k] ?? 0)] as const)
+      .filter(([, n]) => n > 0)
+      .map(([k, n]) => `${n > 1 ? `${n} ${k === 'taxman' ? 'taxmen' : `${k}s`}` : k} put to work on the land`);
+    const d = (n: number, w: string) => (n !== 0 ? `${n > 0 ? '+' : ''}${n} ${w}` : '');
+    const deltas = [d(y1.gold - y0.gold, 'gold'), d(y1.science - y0.science, 'science'), d(y1.food - y0.food, 'food')].filter(Boolean);
+    if (!moved.length && !deltas.length) return '';
+    parts.push(...moved);
+    return [parts.join(', '), deltas.join(', ')].filter(Boolean).join(': ');
+  }
+
+  /** STARVE-FIX-UNDOES-TAXMAN (b230): the change End Turn will make to this layout, or null. */
+  pendingLayoutFix(city: City): { fixesFood: boolean; cost: string } | null {
+    const r = this.governCityLayout(city, undefined, true);
+    return typeof r === 'object' ? r : null;
   }
 
   /**
