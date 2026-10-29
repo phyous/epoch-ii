@@ -7913,7 +7913,8 @@ export class Game {
       const refund = sellBuildingRefund(pick.id);
       civ.gold += refund;
       const name = BUILDINGS.find((b) => b.id === pick.id)?.name ?? pick.id;
-      const msg = `Treasury empty! ${pick.city.name} sold its ${name} for ${refund} gold.`;
+      // b229: say how to stop it (QA: one Merchant warning, then a Temple was gone).
+      const msg = `Treasury empty! ${pick.city.name} sold its ${name} for ${refund} gold. Upkeep is ${cost} gold a turn: raise taxes (Tax Rates) or sell a building yourself to choose which goes.`;
       if (civ.id === this.config.playerCivId) this.log(msg, 'city', pick.city);
       else this.logQuiet(msg, 'city', pick.city);
     }

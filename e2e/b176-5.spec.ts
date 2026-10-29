@@ -206,7 +206,7 @@ test.describe('b176-5', () => {
       return city.id === c.id ? { ...y, food: 0, upkeepFood: 1 } : y;
     };
     const text = buildAdvisorReports(g).flatMap((r) => r.lines.map((l) => l.text)).join('\n');
-    expect(text).toContain(`${c.name} (size 1) is stalled at 0 food: its Settler eat 1 food a turn.`);
+    expect(text).toContain(`${c.name} (size 1) is stalled at 0 food: its Settler eats 1 food a turn. Found a city with it, or join it to a city.`);
   });
 
   test('PRODDIALOG-BLOCKS-REPORT-X: the turn report steps aside while the production picker is up', async ({ page }) => {

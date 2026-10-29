@@ -137,3 +137,22 @@ test('b229 B: after a discovery the research picker is up at once and comes back
   await page.waitForTimeout(600);
   await expect(picker).toHaveCount(0);
 });
+
+test('b229 lows: the starting Warrior says why it has no home city; "Treasury empty!" says how to stop the sales', async ({ page }) => {
+  await load(page, B184_2(), 75);
+  await selectUnit(page, 2);
+  await page.evaluate(() => (window as any).__epochApp.updateHUD?.());
+  const home = page.locator('[data-testid="unit-home"]:visible').first();
+  if (await home.count()) {
+    await expect(home).toContainText('No home city (free upkeep)');
+    expect(await home.getAttribute('title')).toMatch(/starting unit/);
+  }
+  const msg = await page.evaluate(() => {
+    const g = (window as any).__epochGame; const c = g.playerCiv;
+    const city = g.cities.find((x: any) => x.civId === c.id);
+    if (!city.buildings.includes('temple')) city.buildings.push('temple');
+    c.gold = 0; g.applyBuildingMaintenance(c);
+    return (g.logEntries as any[]).map((l) => l.text).filter((t: string) => t.startsWith('Treasury empty!')).pop();
+  });
+  expect(msg).toMatch(/raise taxes \(Tax Rates\)/);
+});

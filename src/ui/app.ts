@@ -9767,7 +9767,7 @@ export class App {
                 <button type="button" class="uc-chip uc-disband act-danger${this.disbandArmedId === u.id ? ' armed' : ''}" data-testid="unit-panel-disband" data-panel-disband="${u.id}"${this.disbandArmedId === u.id ? ` data-armed-for="${u.id}"` : ''} title="Disband this unit (Shift+D)">${this.disbandArmedId === u.id ? 'Confirm' : 'Disband'}</button>
                 ${u.veteran > 0 ? `<span class="uc-chip">${vet}</span>` : ''}
                 ${state.map((t) => `<span class="uc-chip uc-chip-state">${t}</span>`).join('')}
-                <span class="uc-home" data-testid="unit-home" title="Home city (supports this unit)">${home ? `Home: ${escAttr(home.name)}` : 'No home city'}</span>
+                <span class="uc-home" data-testid="unit-home" title="${home ? 'Home city (supports this unit)' : 'No home city: no city pays its upkeep (a starting unit, as in Civ II)'}">${home ? `Home: ${escAttr(home.name)}` : 'No home city (free upkeep)'}</span>
               </div>
               <div class="uc-stats">
                 <span>ATK <b>${ut.attack}</b></span><span>DEF <b>${ut.defense}</b></span>
