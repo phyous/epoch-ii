@@ -5170,7 +5170,10 @@ test.describe('Epoch II', () => {
 
     await page.getByTestId('btn-diplo').click();
     await expect(page.getByTestId('diplo-modal')).toBeVisible();
-    await expect(page.getByTestId(`diplo-peace-${before.enemyId}`)).toBeDisabled();
+    // b225 NO-PEACE-BUTTON-ON-CARD: with no treaty, Peace stays on the card; it only opens the
+    // audience on a peace offer (proposing spends patience there), so it farms nothing.
+    await expect(page.getByTestId(`diplo-treaty-${before.enemyId}`)).toContainText('No treaty');
+    await expect(page.getByTestId(`diplo-peace-${before.enemyId}`)).toBeEnabled();
     await expect(page.getByTestId(`diplo-cease-${before.enemyId}`)).toBeDisabled();
   });
 

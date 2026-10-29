@@ -6470,6 +6470,8 @@ export class App {
     const g = this.game;
     if (!g) return false;
     const text = String(e.text ?? '');
+    // A rival's space part (Civ II reports the race through an embassy) stays news (b215).
+    if (/\(ship: /.test(text)) return false;
     return e.tag !== 'world' && Array.isArray(e.civIds) && e.civIds.length > 0 && !e.civIds.includes(g.config.playerCivId) && (e.kind === 'city' || GameClass.CITY_LOG.test(text)) && !(/\(size \d+ → \d+\)/.test(text) && this.rivalShrinkInView(e));
   }
 
