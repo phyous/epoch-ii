@@ -403,3 +403,25 @@ test('b230 WONDER-LOST-OFFERED (T2): a wonder lost with its city is greyed out w
   await expect(page.getByTestId('production-begin')).toBeDisabled();
   await expect(page.getByTestId('production-begin-why')).toContainText('Choose something');
 });
+
+test('b230 LOST-WONDER-CONFIRM: no enabled wonder row in the city list leads to a confirm that silently does nothing', async ({ page }) => {
+  await load(page, fx('b184-16-end.export.json.gz'), 375);
+  const open = () => page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game;
+    const c = g.cities.find((x: any) => x.name === 'Babylon');
+    c.production = 'granary'; c.shields = 20; c.shieldCat = 'improvement'; c.preSwitchShields = null;
+    g.selectedCityId = c.id; a.cityCatalog = true; a.cityProdTab = 'wonders'; a.showCity();
+  }).then(() => page.locator('[data-testid="prod-tabs"] [data-prod-tab="wonders"]').click());
+  await open();
+  await expect(page.locator('[data-testid="prod-list"] [data-prod="colossus"]:not([disabled])')).toHaveCount(0);
+  await expect(page.getByTestId('wonder-lost-colossus')).toContainText('lost');
+  const ids = await page.locator('[data-testid="prod-list"] [data-prod]:not([disabled])').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.prod!));
+  expect(ids.length).toBeGreaterThan(0);
+  for (const id of ids) {
+    await open();
+    await page.locator(`[data-testid="prod-list"] [data-prod="${id}"]`).first().dblclick();
+    const yes = page.getByTestId('prod-switch-confirm-yes');
+    if (await yes.isVisible().catch(() => false)) await yes.click();
+    await expect.poll(() => page.evaluate(() => (window as any).__epochGame.cities.find((x: any) => x.name === 'Babylon').production), { message: id }).toBe(id);
+  }
+});

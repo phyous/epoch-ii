@@ -11272,7 +11272,8 @@ export class App {
                   const bldOnly = !city.production && bldOnly0.includes('coinage') && g.cityNetShields(city, g.cityYield(city), 'coinage') > 0 ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
                   const wonderOnly = buildings.filter((id) => {
                     const b = BUILDINGS.find((x) => x.id === id);
-                    return b?.wonder && !worldWonders.has(id);
+                    // WONDER-LOST-OFFERED (b230): a wonder lost with its city is gone for good.
+                    return b?.wonder && !worldWonders.has(id) && !g.lostWonders?.includes(id);
                   });
                   // "Needs X" / "does nothing here yet" hints (audit A3: University in a city
                   // without a Library wasted shields). Missing prerequisites lock the row.
@@ -11323,7 +11324,7 @@ export class App {
                       const known = holder && (holder.civId === pid || tileAt(g.map, holder.x, holder.y)?.explored[pid]);
                       return `<li><strong>${b.name}</strong> <span class="muted">${known ? `${holder!.name} · ${CIVS[holder!.civId]?.name ?? ''}` : 'somewhere in the world'}</span></li>`;
                     })
-                    .join('');
+                    .join('') + (g.lostWonders ?? []).map((id) => `<li data-testid="wonder-lost-${id}"><strong>${BUILDINGS.find((x) => x.id === id)?.name ?? id}</strong> <span class="muted">lost when its city was destroyed; it can never be rebuilt</span></li>`).join('');
                   const wondersBuilt = builtKnown
                     ? `<div class="wonders-built" data-testid="wonders-built"><div class="section-title">Already built</div><ul>${builtKnown}</ul></div>`
                     : '';
@@ -14228,7 +14229,7 @@ export class App {
     const bldOnly = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
     const wonderOnly = buildings.filter((id) => {
       const b = BUILDINGS.find((x) => x.id === id);
-      return !!b?.wonder && !worldWonders.has(id);
+      return !!b?.wonder && !worldWonders.has(id) && !g.lostWonders?.includes(id);
     });
     const allowed =
       units.includes(prodId) || bldOnly.includes(prodId) || wonderOnly.includes(prodId);
