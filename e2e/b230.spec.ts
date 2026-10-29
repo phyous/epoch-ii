@@ -145,3 +145,31 @@ test('b230 D TRADE-NO-ADVICE at the tax cap: qa195 T203 (-1 gold/turn, tax at it
   await page.evaluate(() => (window as any).__epochApp.showAdvisors('trade'));
   await expect(page.getByTestId('trade-advice')).toBeVisible();
 });
+
+test('b230 #4 TUTORIAL-COMES-BACK: a card is not closed and re-shown on every refresh by an urgent concept that already happened before the load', async ({ page }) => {
+  await load(page, B184_7(), 195);
+  await page.evaluate(() => {
+    (window as any).__epochTutorial = true;
+    localStorage.setItem('epoch-ii-tips', JSON.stringify({ off: false }));
+    localStorage.removeItem('epoch-ii-tutorial');
+    (window as any).__epochApp.updateHUD();
+  });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const g = (window as any).__epochGame;
+    g.units.find((u: any) => u.civId === g.config.playerCivId).veteran = 1;
+  });
+  const ids: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    await page.evaluate(() => (window as any).__epochApp.updateHUD());
+    await page.waitForTimeout(250);
+    ids.push(await page.evaluate(() => { const el = document.querySelector('[data-testid="tutorial-card"]') as any; if (!el) return 'none'; el.__b230 ??= Math.random(); return `${el.dataset.tutorial}:${el.__b230}`; }));
+  }
+  expect(ids[0]).not.toBe('none');
+  expect(new Set(ids).size).toBe(1);
+  await page.getByTestId('tutorial-ok').click();
+  await page.evaluate(() => (window as any).__epochApp.updateHUD());
+  await page.waitForTimeout(250);
+  const seen = await page.evaluate(() => JSON.parse(localStorage.getItem('epoch-ii-tutorial') ?? '[]'));
+  expect(seen).toContain(ids[0]!.split(':')[0]);
+});

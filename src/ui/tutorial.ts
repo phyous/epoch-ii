@@ -287,7 +287,12 @@ export function checkTutorial(app: App): void {
   }
   // An urgent concept that just happened preempts an evergreen card still on screen; the
   // evergreen one is not marked read, so it comes back afterwards.
-  if (shown && !blocked && !TUTORIALS.find((d) => d.id === shown!.id)?.urgent && nextTutorial(g, readSeen(), true)) {
+  // TUTORIAL-COMES-BACK (b230 #4): the preempt check counted urgent concepts that already
+  // happened before a load (never shown, skipped by pastConcepts), so the card on screen was
+  // closed and re-made on every refresh, and Got it missed or the card came back. Those are
+  // skipped here too. A card that gives way to a real urgent one still comes back after it
+  // (play82: it was not read).
+  if (shown && !blocked && !TUTORIALS.find((d) => d.id === shown!.id)?.urgent && nextTutorial(g, [...readSeen(), ...pastConcepts(g)], true)) {
     close(app, false);
   }
   if (shown) {
