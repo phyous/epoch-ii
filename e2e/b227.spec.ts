@@ -55,3 +55,19 @@ test('b227 #2: a city that grows into a size it cannot feed says so in one consi
   expect(starve, JSON.stringify(r)).toBeTruthy();
   expect(starve).toMatch(/Ravenna is starving \(-\d+ food\/turn\) since it grew to size 9: .* shrink back to size 8 in \d+ turns/);
 });
+
+test('b227 #3: over 10 real End Turns the standing advisor lines (no spare shields, Barbarians, no garrison) are reported at most once each', async ({ page }) => {
+  await load(page);
+  test.setTimeout(240_000);
+  const seen: Record<string, number[]> = {};
+  for (let i = 0; i < 10; i++) {
+    const t0 = await page.evaluate(() => (window as any).__epochGame.turn);
+    await page.evaluate(() => { const a = (window as any).__epochApp; a.hideOverlay?.(); a.doEndTurnNow(); });
+    await page.waitForFunction((t) => (window as any).__epochGame.turn > t, t0, { timeout: 30_000 });
+    await page.waitForTimeout(300);
+    const text = await page.evaluate(() => (document.querySelector('[data-testid="turn-report"]') as HTMLElement | null)?.innerText ?? '');
+    for (const k of ['make no spare shields', 'only the Barbarians', 'without a garrison']) if (text.includes(k)) (seen[k] ??= []).push(t0 + 1);
+  }
+  console.log("b227#3", JSON.stringify(seen));
+  for (const [k, turns] of Object.entries(seen)) expect(turns.length, `${k} at ${turns}`).toBeLessThanOrEqual(1);
+});
