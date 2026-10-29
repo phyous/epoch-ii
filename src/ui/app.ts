@@ -747,6 +747,12 @@ export class App {
   disbandClickSwallowUntil = 0;
   /** REPORT-SUMMARY-REPEATS (b226): advisor warnings standing when the last report was built. */
   advisorWarnShown = new Set<string>();
+  /** STALE-WARN-BADGE (b228): each standing warning in the last report, and the turn it first showed. */
+  reportWarnSince = new Map<string, number>();
+  reportWarnGame: unknown = null;
+  /** REPEAT-STOP-EVERY-TURN (b228): the unit each idle city last said it stops repeating. */
+  repeatStopSaid = new Map<number, string>();
+  repeatStopGame: unknown = null;
   advisorWarnGame: unknown = null;
   /** UPKEEP-WARN-REPEATS (b208): the at-risk warning each city last showed, and on which turn. */
   /**
@@ -6356,6 +6362,21 @@ export class App {
       this.notifs.newTurn(g.turn);
       // Finished terrain work stays in the report and log, not the notification stack.
       const worth = picks.filter((p) => !p.work && (p.kind !== 'tech' || p.x !== undefined)).slice(0, 12);
+      // STALE-WARN-BADGE (b228): a line unchanged since the previous report (T737's "Pompeii
+      // stops repeating Rifleman" again in T738, a standing warning) is not this turn's news;
+      // its chip keeps the turn it first showed ('last turn', 'T737'). Only an unbroken run
+      // of reports carries it.
+      if (this.reportWarnGame !== g) {
+        this.reportWarnGame = g;
+        this.reportWarnSince = new Map();
+      }
+      const since = new Map<string, number>();
+      for (const p of picks) {
+        const k = p.text.replace(/^⚠\s*/, '');
+        const prev = this.reportWarnSince.get(k);
+        since.set(k, prev !== undefined && prev < g.turn ? prev : g.turn);
+      }
+      this.reportWarnSince = since;
       for (let i = worth.length - 1; i >= 0; i--) {
         const p = worth[i]!;
         const text = p.text.replace(/^⚠\s*/, '');
@@ -6367,6 +6388,7 @@ export class App {
           // REPORT-TOAST-DUPLICATE (b227 #7): the same line was on screen twice (report and
           // stack). It joins the stack hidden while the report shows it, and stays there after.
           fromReport: true,
+          ...((since.get(text) ?? g.turn) < g.turn ? { newsTurn: since.get(text)! } : {}),
           kind: p.kind === 'warn' && /starv|famine/i.test(text) ? 'food' : notifKindFor(text, p.kind),
           text,
           x: p.x,
@@ -9290,6 +9312,9 @@ export class App {
   worldEventBlocked(): boolean {
     const vis = (el: Element | null) => !!el && el.isConnected && !el.classList.contains('hidden') && (el as HTMLElement).getClientRects().length > 0;
     if (vis(this.root.querySelector('[data-testid="overlay"]'))) return true;
+    // CLIMATE-OVER-REPORT (b228): it opened over the open Turn 737 report too; it waits for
+    // the report to close (it still covers the small advisor card, which yields to it).
+    if (vis(this.root.querySelector('[data-testid="turn-report"]'))) return true;
     if ([...this.root.querySelectorAll('.confirm-layer')].some((l) => vis(l) && (l as HTMLElement).dataset.testid !== 'world-event-card')) return true;
     return false;
   }
@@ -11097,7 +11122,8 @@ export class App {
                     .join('');
                   const bldOnly0 = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
                   // IDLE-COINAGE (b224): an idle city sees Coinage first, not buried at the bottom.
-                  const bldOnly = !city.production && bldOnly0.includes('coinage') ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
+                  // COINAGE-ZERO-FIRST (b228): only when it would make gold (not '+0 gold/turn').
+                  const bldOnly = !city.production && bldOnly0.includes('coinage') && g.cityNetShields(city, g.cityYield(city), 'coinage') > 0 ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
                   const wonderOnly = buildings.filter((id) => {
                     const b = BUILDINGS.find((x) => x.id === id);
                     return b?.wonder && !worldWonders.has(id);
@@ -11656,7 +11682,7 @@ export class App {
             BUILDINGS.find((b) => b.id === prodId)?.name ??
             prodId;
           g.statusMessage = `${city.name} producing ${chosenName}.`;
-          if (this.zeroShieldReason(city)) this.showToast(`⚠ ${chosenName} in ${city.name} will never finish. ${this.zeroShieldReason(city)}`);
+          if (!BUILDINGS.find((b) => b.id === prodId)?.coinage && this.zeroShieldReason(city)) this.showToast(`⚠ ${chosenName} in ${city.name} will never finish. ${this.zeroShieldReason(city)}`);
           // Choosing from city satisfies the idle production gate for this city
           if (this.productionPickerGate && this.productionPickerCityId === city.id) {
             this.dismissProductionPickerGate();
@@ -14055,7 +14081,8 @@ export class App {
       prodId;
     g.statusMessage = `${city.name} producing ${prodName}.`;
     // ZERO-SHIELD-BEGIN (b214): a build started with no shields coming in never finishes; say so.
-    const zero = this.zeroShieldReason(city);
+    // COINAGE-NEVER-FINISH (b228): Coinage never completes by design; no 'will never finish'.
+    const zero = BUILDINGS.find((b) => b.id === prodId)?.coinage ? '' : this.zeroShieldReason(city);
     if (zero) {
       g.statusMessage = `${city.name} producing ${prodName}, but it will never finish: ${zero}`;
       this.showToast(`⚠ ${prodName} in ${city.name} will never finish. ${zero}`);
@@ -14410,6 +14437,11 @@ export class App {
     const pid = g.config.playerCivId;
     const queue = coerceArrayProp<{ cityId: number; finishedId: string; finishedName: string; lead?: string }>(g, 'playerProductionIdleQueue').slice();
     const idle = g.cities.filter((c) => c.civId === pid && !c.production);
+    if (this.repeatStopGame !== g) {
+      this.repeatStopGame = g;
+      this.repeatStopSaid = new Map();
+    }
+    for (const c of g.cities) if (c.production) this.repeatStopSaid.delete(c.id);
     const done: { city: import('../game/types').City; name: string; lead?: string }[] = [];
     for (const city of idle) {
       const entry = queue.find((e) => e.cityId === city.id);
@@ -14423,7 +14455,10 @@ export class App {
           // (Pompeii rebuilt the Warrior upkeep had just disbanded); the advisor picks instead.
           if (pick && g.unitSupportWarning(city, pick)) {
             const nm = UNIT_TYPES.find((u) => u.id === pick)?.name ?? pick;
-            g.log(`${city.name} stops repeating ${nm}: it could not support another one.`, 'info', city, [pid]);
+            // REPEAT-STOP-EVERY-TURN (b228): an idle city that stays idle said this every turn
+            // (Pompeii T737-T740); it is said once until the city builds something again.
+            if (this.repeatStopSaid.get(city.id) !== pick) g.log(`${city.name} stops repeating ${nm}: it could not support another one.`, 'info', city, [pid]);
+            this.repeatStopSaid.set(city.id, pick);
             pick = null;
             repeatBlocked = true;
           }
@@ -14547,7 +14582,8 @@ export class App {
     );
     const bldOnly0 = buildings.filter((id) => !BUILDINGS.find((b) => b.id === id)?.wonder);
     // IDLE-COINAGE (b224): an idle city sees Coinage first, not buried at the bottom.
-    const bldOnly = !city.production && bldOnly0.includes('coinage') ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
+    // COINAGE-ZERO-FIRST (b228): only when it would make gold (not '+0 gold/turn').
+    const bldOnly = !city.production && bldOnly0.includes('coinage') && g.cityNetShields(city, g.cityYield(city), 'coinage') > 0 ? ['coinage', ...bldOnly0.filter((id) => id !== 'coinage')] : bldOnly0;
     const wonderOnly = buildings.filter((id) => {
       const b = BUILDINGS.find((x) => x.id === id);
       return b?.wonder && !worldWonders.has(id);

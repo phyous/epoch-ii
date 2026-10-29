@@ -53,12 +53,15 @@ test.describe('WARMING-EVENT-INVISIBLE', () => {
     await primeWarming(page, 1);
     await page.evaluate(() => (window as unknown as W).__epochApp.doEndTurn());
     const card = page.getByTestId('world-event-card');
+    // b228 #1: the card waits for the turn report to close (it opened over it at T737).
+    const texts = await reportTexts(page);
+    expect(texts.some((t) => /^Global warming! \d+ fertile tiles?/.test(t))).toBe(true);
+    await expect(card).toHaveCount(0);
+    await page.evaluate(() => (window as unknown as W).__epochApp.hideTurnReport(true));
     await expect(card).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('world-event-card-summary')).toContainText(/Global warming has struck: \d+ fertile tiles? turned to desert or swamp( and \d+ coastal tiles? flooded)?\./);
     await expect(page.getByTestId('world-event-card-hint')).toContainText('Mass Transit, Solar Plant');
     await expect(page.getByTestId('world-event-card-hint')).toContainText('clean up polluted tiles');
-    const texts = await reportTexts(page);
-    expect(texts.some((t) => /^Global warming! \d+ fertile tiles?/.test(t))).toBe(true);
     await expect(page.locator('[data-testid="notif"]', { hasText: 'Global warming!' }).first()).toBeAttached();
     await page.getByTestId('world-event-card-ok').click();
     await expect(card).toHaveCount(0);
