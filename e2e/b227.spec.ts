@@ -188,3 +188,15 @@ for (const turn of [715, 728] as const) {
     expect(bad).toEqual([]);
   });
 }
+
+test('b227 #12: the Science Advisor lists what Rocketry opens from the same source as the science dialog (incl. Nuclear Missile)', async ({ page }) => {
+  await load(page, 715);
+  await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game; const civ = g.playerCiv;
+    civ.researching = 'rocketry'; civ.researchGoal = null;
+  });
+  const html: string = await page.evaluate(() => (window as any).__epochApp.techAdviceHtml());
+  expect(html).toContain('Rocketry opens');
+  const line = html.match(/Rocketry opens [^.]*\./)![0];
+  for (const n of ['Shield Cruiser', 'Cruise Missile', 'Nuclear Missile', 'Flak Battery']) expect(line).toContain(n);
+});

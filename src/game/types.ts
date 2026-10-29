@@ -1135,7 +1135,7 @@ export const TECHS: TechDef[] = [
   { id: 'robotics', name: 'Robotics', cost: 234, requires: ['computers', 'mobile_warfare'], unlocks: 'Howitzer / Manufacturing Plant', era: 'modern' },
   { id: 'nuclear_power', name: 'Nuclear Power', cost: 234, requires: ['electronics', 'nuclear_fission'], unlocks: 'Nuclear Plant; ships +1 move', era: 'modern' },
   { id: 'combined_arms', name: 'Combined Arms', cost: 234, requires: ['advanced_flight', 'mobile_warfare'], unlocks: 'Paratroopers / Helicopter', era: 'modern' },
-  { id: 'rocketry', name: 'Rocketry', cost: 234, requires: ['advanced_flight', 'electronics'], unlocks: 'Shield Cruiser / Cruise Missile / Flak Battery', era: 'modern' },
+  { id: 'rocketry', name: 'Rocketry', cost: 234, requires: ['advanced_flight', 'electronics'], unlocks: 'Shield Cruiser / Cruise Missile / Nuclear Missile / Flak Battery', era: 'modern' },
   { id: 'laser', name: 'Laser', cost: 240, requires: ['mass_production', 'nuclear_power'], unlocks: 'Superconductor', era: 'modern' },
   { id: 'space_flight', name: 'Space Flight', cost: 240, requires: ['computers', 'rocketry'], unlocks: 'Epoch Spire / Space Truss', era: 'modern' },
   { id: 'environmentalism', name: 'Environmentalism', cost: 246, requires: ['recycling', 'space_flight'], unlocks: 'Solar Plant / Verdant Accord; −50% pollution', era: 'modern' },
