@@ -488,11 +488,13 @@ export function showDiploMeeting(host: DiploUiHost, civId: number, speech?: stri
       tab: 'treaties',
       glyph: 'scroll',
       title: 'Cease-fire',
-      desc: '16 turns without fighting.',
+      // CEASEFIRE-ROW-WORDING (b227 #8): "16 turns without fighting" beside "Not at war" read as
+      // if the truce were running; it describes what a cease-fire does, and only during a war.
+      desc: atWar ? 'Stop the fighting for 16 turns.' : 'Pauses a war for 16 turns.',
       enabled: atWar,
       // CEASEFIRE-GREYED-AT-WAR (b203): with no treaty (e.g. one voided by a refused
       // withdrawal) there is no war to pause; say so and point at peace instead.
-      why: st === 'none' ? 'Not at war: no treaty stands, so propose peace' : 'Only while at war',
+      why: st === 'none' ? 'You are not at war, so there is nothing to pause; propose peace instead' : 'Only while at war',
       proposal: { kind: 'ceasefire' },
     },
     {

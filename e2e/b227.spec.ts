@@ -147,3 +147,19 @@ test('b227 #7: a bought build is told once ("Antium built Bank."), report lines 
   });
   expect(label).toMatch(/^An? \w+ Engineers unit$/);
 });
+
+test('b227 #8: the Mao audience cease-fire row does not read as a running truce when not at war', async ({ page }) => {
+  await load(page, 728);
+  const id = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const id = g.civs.findIndex((c: any, i: number) => c && i !== g.config.playerCivId && /Mao/.test(g.leaderOf(i) ?? ''));
+    a.showDiplo();
+    return id;
+  });
+  expect(id).toBeGreaterThan(0);
+  await page.getByTestId(`diplo-meet-${id}`).click();
+  const m = page.getByTestId('diplo-meeting');
+  await expect(m).toBeVisible();
+  await expect(m).not.toContainText('16 turns without fighting');
+  await expect(m).not.toContainText('no treaty stands');
+});
