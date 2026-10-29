@@ -12409,8 +12409,7 @@ export class App {
       const step = nextGoalStep(civ, civ.researchGoal);
       // Start the first step now unless a different advance is already under way.
       if (step && (!civ.researching || civ.researchProgress === 0)) {
-        civ.researching = step;
-        civ.researchProgress = 0;
+        civ.researching = step; // (b226: a carried pool after a discovery stays)
       }
       this.showToast(`Research goal: ${getTech(civ.researchGoal)?.name}. Next: ${getTech(civ.researching ?? step ?? '')?.name ?? '—'}.`);
       if (this.sciencePickerGate && civ.researching) {
@@ -13518,8 +13517,9 @@ export class App {
     if (state !== 'available' && state !== 'researching') return;
     sfxUiConfirm();
     if (civ.researching !== techId) {
+      // RESEARCH-OVERFLOW (b226): the carried beakers go to the first pick after a discovery.
+      if (civ.researching) civ.researchProgress = 0;
       civ.researching = techId;
-      civ.researchProgress = 0;
     }
     // SP-05: tree "Research this" satisfies the picker gate
     if (this.sciencePickerGate) {
@@ -13549,8 +13549,10 @@ export class App {
       return;
     }
     sfxUiConfirm();
+    // RESEARCH-OVERFLOW (b226): after a discovery the beakers of the cities that came after it
+    // (Civ II) wait for the next pick; only switching away from a started advance loses them.
+    if (civ.researching && civ.researching !== techId) civ.researchProgress = 0;
     civ.researching = techId;
-    civ.researchProgress = 0;
     this.dismissSciencePickerGate();
     this.hideOverlay();
     g.screen = 'playing';

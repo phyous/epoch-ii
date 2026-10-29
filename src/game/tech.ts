@@ -425,10 +425,16 @@ export function ensureResearching(civ: CivState, opts?: { autoPick?: boolean }):
 /**
  * Apply beakers toward the current target. Idle (null researching) applies 0 progress.
  * On complete: leave researching null (no silent next) — humans open the picker; AI uses ai.ts.
+ *
+ * RESEARCH-OVERFLOW (b226), as Civ II does it: the turn's beakers arrive city by city (pass
+ * the parts, newest city first). The city whose beakers fill the box gives all of them to
+ * that advance (its surplus is lost, as is any surplus from a Caravan / Freight bonus that
+ * overfilled the box); every city after it adds its beakers toward the next advance. One
+ * city (or one lump sum) therefore carries nothing over.
  */
 export function advanceResearch(
   civ: CivState,
-  beakers: number,
+  beakers: number | number[],
   costOf: (techId: string) => number = (id) => researchCostFor(civ, id)
 ): string | null {
   ensureResearching(civ);
@@ -437,19 +443,21 @@ export function advanceResearch(
   }
   const tech = getTech(civ.researching!);
   if (!tech) return null;
-  civ.researchProgress += beakers;
+  const parts = Array.isArray(beakers) ? beakers : [beakers];
   const cost = costOf(tech.id);
-  if (civ.researchProgress >= cost) {
-    // Civ II keeps surplus beakers toward the next advance.
-    const surplus = Math.max(0, civ.researchProgress - cost);
-    if (tech.id === FUTURE_TECH_ID) civ.futureTechs = (civ.futureTechs ?? (civTechs(civ).includes(tech.id) ? 1 : 0)) + 1;
-    if (!civTechs(civ).includes(tech.id)) civTechs(civ).push(tech.id);
-    civ.researchProgress = Math.min(surplus, Math.floor(cost / 2));
-    const done = tech.id;
-    civ.researching = null;
-    return done;
+  let i = 0;
+  for (; i < parts.length; i++) {
+    const b = Math.max(0, parts[i] ?? 0);
+    civ.researchProgress += b;
+    if (civ.researchProgress >= cost) break;
   }
-  return null;
+  if (i >= parts.length && civ.researchProgress < cost) return null;
+  if (tech.id === FUTURE_TECH_ID) civ.futureTechs = (civ.futureTechs ?? (civTechs(civ).includes(tech.id) ? 1 : 0)) + 1;
+  if (!civTechs(civ).includes(tech.id)) civTechs(civ).push(tech.id);
+  civ.researchProgress = parts.slice(i + 1).reduce((s, b) => s + Math.max(0, b), 0);
+  const done = tech.id;
+  civ.researching = null;
+  return done;
 }
 
 export function hasTech(civ: CivState, id: string): boolean {

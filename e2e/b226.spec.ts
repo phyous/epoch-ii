@@ -141,3 +141,38 @@ test('b226 #6: a support disband of Engineers reads "one of its Engineers … 2 
   expect(text).toContain('Rome cannot support one of its Engineers — unit disbanded; 2 Engineers left.');
   expect(text).not.toMatch(/Engineerss|one Engineers/);
 });
+
+test('b226 #7: research overflow as in Civ II: the completing city’s surplus is lost, later cities carry to the next pick', async ({ page }) => {
+  await load703(page);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game; const civ = g.playerCiv;
+    let cost = 0;
+    const run = (parts: number[]) => {
+      civ.techs = civ.techs.filter((t: string) => t !== 'radio');
+      cost = g.researchCost(civ, 'radio');
+      civ.researching = 'radio';
+      civ.researchProgress = cost - 10;
+      g.researchBeakerParts = () => parts;
+      g.processCivEconomy(civ);
+      return { got: civ.techs.includes('radio'), left: civ.researchProgress - (civ.techs.includes('radio') ? 0 : cost) };
+    };
+    const multi = run([30, 20, 5]);
+    const one = run([30]);
+    const short = run([4, 5]);
+    // The pick after a discovery starts with the carried beakers.
+    run([30, 20, 5]);
+    const known = new Set(civ.techs);
+    let picked: string | null = null;
+    for (const id of ['recycling', 'computers', 'refining', 'electronics', 'automobile', 'mass_production', 'refrigeration', 'electricity', 'economics', 'theology']) {
+      if (known.has(id)) continue;
+      a.beginResearchFromPicker(id);
+      if (civ.researching === id) { picked = id; break; }
+    }
+    return { multi, one, short, picked, after: civ.researchProgress };
+  });
+  expect(r.multi).toEqual({ got: true, left: 25 });
+  expect(r.one).toEqual({ got: true, left: 0 });
+  expect(r.short).toEqual({ got: false, left: -1 });
+  expect(r.picked).not.toBeNull();
+  expect(r.after).toBe(25);
+});
