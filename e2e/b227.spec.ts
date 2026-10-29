@@ -71,3 +71,20 @@ test('b227 #3: over 10 real End Turns the standing advisor lines (no spare shiel
   console.log("b227#3", JSON.stringify(seen));
   for (const [k, turns] of Object.entries(seen)) expect(turns.length, `${k} at ${turns}`).toBeLessThanOrEqual(1);
 });
+
+test("b227 #5: right after buying, the HUD city card says the build is bought (ready at turn end), not 'Size 9 · Bank' as if built", async ({ page }) => {
+  await load(page);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    const c = g.cities.find((x: any) => x.name === 'Antium');
+    const before = c.buildings.includes('bank');
+    const res = g.buyProduction(c);
+    g.selectedUnitId = null; g.selectedCityId = c.id; a.hideOverlay?.(); a.updateHUD();
+    const txt = [...document.querySelectorAll('[data-testid="orders-city-prod"], .act-sum-stats')].map((e) => (e as HTMLElement).textContent).filter(Boolean);
+    return { before, ok: res.ok, txt };
+  });
+  expect(r.before).toBe(false);
+  expect(r.ok).toBe(true);
+  expect(r.txt.length).toBeGreaterThan(0);
+  for (const t of r.txt) expect(t).toMatch(/Bank \(bought, ready at turn end\)/);
+});

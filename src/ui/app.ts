@@ -8465,9 +8465,9 @@ export class App {
       if (selCity && selCity.civId === pid) {
         summaryHtml = `<span class="act-sum-main"><strong>${selCity.name}</strong><span class="act-sum-stats">Size ${selCity.size} · ${
           selCity.production
-            ? UNIT_TYPES.find((t) => t.id === selCity.production)?.name ??
+            ? (UNIT_TYPES.find((t) => t.id === selCity.production)?.name ??
               BUILDINGS.find((b) => b.id === selCity.production)?.name ??
-              selCity.production
+              selCity.production) + this.boughtSuffix(selCity)
             : 'Idle'
         }</span></span>`;
         html += btn('view-city', 'Open City', glyph('city'), { cls: 'primary' });
@@ -8685,6 +8685,16 @@ export class App {
    * and the compact icon buttons are otherwise ambiguous; `title` moves to `data-tip` so the
    * browser tip does not double up (aria-label keeps the accessible name).
    */
+  /**
+   * HUD-CARD-BOUGHT-AS-BUILT (b227 #5): right after buying, "Size 3 · Marketplace" read as if
+   * the city had one. A purchase is said for what it is until it completes at turn end.
+   */
+  boughtSuffix(c: City): string {
+    const g = this.game;
+    if (!g || !c.production || c.boughtTurn !== g.turn) return '';
+    return ' (bought, ready at turn end)';
+  }
+
   installHudTips(): void {
     // Scoped to the button row: stat wells keep their native `title` (full research name etc.).
     const hud = this.root.querySelector<HTMLElement>('[data-testid="hud-drawer"]');
@@ -9685,7 +9695,7 @@ export class App {
               <span class="uc-port uc-port--city" aria-hidden="true"><span class="uc-size" style="--civ:${cdef.color}">${selCity.size}</span></span>
               <div class="uc-main">
                 <div class="uc-titlerow"><h3 class="uc-name" data-testid="unit-name">${escAttr(selCity.name)}</h3></div>
-                <p class="uc-line" data-testid="orders-city-prod">Size ${selCity.size} · ${productionDisplayName(selCity.production)}</p>
+                <p class="uc-line" data-testid="orders-city-prod">Size ${selCity.size} · ${productionDisplayName(selCity.production)}${this.boughtSuffix(selCity)}</p>
                 <p class="uc-line uc-line-muted" data-testid="selection-gov">${governmentLabel(civ)}${civ.anarchyTurns ? ` · ${civ.anarchyTurns} → ${civ.pendingGovernment ? getGovernment(civ.pendingGovernment).name : '—'}` : ''}</p>
               </div>
             </div>`;
