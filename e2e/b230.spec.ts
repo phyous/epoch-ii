@@ -105,3 +105,37 @@ test('b230 BUTTON-MORPHS-UNDER-CURSOR: a disc press right after it changes actio
   await page.getByTestId('btn-endturn').click();
   await expect.poll(() => page.evaluate(() => (window as any).__epochGame.selectedUnitId)).not.toBe(before);
 });
+
+test('b230 JOIN-COUNTDOWN / JOIN-TOAST-KEY: armed Join counts down like Disband and its toast names the J key', async ({ page }) => {
+  await load(page, B184_2(), 75);
+  await selectUnit(page, 115);
+  await page.getByTestId('btn-sheet-more').click();
+  const join = page.locator('[data-action="join"]:visible').first();
+  await join.click();
+  await expect(join).toContainText(/Confirm \(1[12]s\)/);
+  await expect(page.getByTestId('ui-toast')).toContainText('(or press J).');
+  await page.waitForTimeout(2300);
+  await expect(page.locator('[data-action="join"]:visible').first()).toContainText(/Confirm \((9|10)s\)/);
+});
+
+test('b230 DISCOVERY-NO-PICKER (regression guard, passes on base: not reproduced): Literacy found at T210 (a rival-wonder moment plays) asks for the next advance', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.addInitScript(() => { (window as any).__epochMoments = 'full'; });
+  await loadExport(page, fx('qa195-t203.export.json.gz'), 203);
+  const res = () => page.evaluate(() => (window as any).__epochGame.playerCiv.researching as string | null);
+  const st = () => page.evaluate(() => { const a = (window as any).__epochApp; return `T ${a.game.turn} ${a.screen} ml=${document.querySelectorAll('[data-testid="moment-layer"]').length} rep=${!!document.querySelector('[data-testid="turn-report"]:not(.hidden)')} disc=${(document.querySelector('[data-testid="btn-endturn"]') as HTMLElement).dataset.state}`; });
+  for (let i = 0; i < 12 && (await res()) !== null; i++) {
+    const t0 = await page.evaluate(() => (window as any).__epochGame.turn);
+    const anyway = page.locator('[data-testid="btn-endturn-anyway"]:not(.hidden)');
+    if (await anyway.count()) await anyway.click(); else await page.getByTestId('btn-endturn').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__epochGame.turn), { timeout: 30_000 }).toBeGreaterThan(t0);
+    await page.waitForTimeout(3000);
+    for (let k = 0; k < 5 && (await page.getByTestId('moment-close').count()); k++) { await page.getByTestId('moment-close').first().click(); await page.waitForTimeout(500); }
+    const x = page.locator('[data-testid="turn-report"]:not(.hidden) [data-testid="btn-turn-report-close"]');
+    if ((await res()) !== null && (await x.count())) await x.click();
+    await page.waitForTimeout(500);
+
+  }
+  expect(await res()).toBeNull();
+  await expect(page.getByTestId('science-picker')).toBeVisible({ timeout: 5000 });
+});

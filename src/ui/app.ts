@@ -779,6 +779,12 @@ export class App {
   upkeepRiskSeen = new Map<number, { text: string; turn: number }>();
   /** SETTLER-JOIN-CITY-NO-CONFIRM: the Settlers whose Join City was tapped once. */
   joinArmedId: number | null = null;
+  /** b230 C: when the armed Join lapses, so its button counts down like Disband's. */
+  joinArmUntil = 0;
+  joinArmLabel(): string {
+    const left = Math.ceil((this.joinArmUntil - performance.now()) / 1000);
+    return left >= 1 ? `Confirm (${left}s)` : 'Confirm?';
+  }
   joinArmTimer: number | null = null;
   joinOpenedSheet = false;
   clearJoinArm(): void {
@@ -7408,6 +7414,14 @@ export class App {
         const shownJoin = btn?.dataset.armedFor === String(u.id);
         if (ev && this.joinArmedId !== u.id && !shownJoin && u.movesLeft > 0 && city) {
           this.joinArmedId = u.id;
+          this.joinArmUntil = performance.now() + JOIN_ARM_MS;
+          // b230 C: the armed label counts down (Confirm (12s)), as the Disband confirm does.
+          const tick = window.setInterval(() => {
+            const lb = this.root.querySelector<HTMLElement>(`[data-action="join"][data-armed-for="${u.id}"] .act-label`);
+            if (this.joinArmedId !== u.id || !lb) { window.clearInterval(tick); return; }
+            const want = this.joinArmLabel();
+            if (lb.textContent !== want) lb.textContent = want;
+          }, 250);
           if (this.joinArmTimer !== null) window.clearTimeout(this.joinArmTimer);
           this.joinArmTimer = window.setTimeout(() => lapseUnlessHovered(() => !!this.root.querySelector('[data-action="join"][data-armed-for]:hover'), () => {
             this.joinArmTimer = null;
@@ -8276,7 +8290,7 @@ export class App {
       if (ut.popCost && ownCityHere) {
         const room = u.movesLeft > 0;
         const armed = this.joinArmedId === u.id && room;
-        S[S.length] = btn('join', armed ? 'Join? Tap again' : 'Join City', glyph('join'), {
+        S[S.length] = btn('join', armed ? this.joinArmLabel() : 'Join City', glyph('join'), {
           key: 'J',
           title: `Add ${ut.popCost} population to ${ownCityHere.name}`,
           disabled: !room,
