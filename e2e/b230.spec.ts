@@ -173,3 +173,21 @@ test('b230 #4 TUTORIAL-COMES-BACK: a card is not closed and re-shown on every re
   const seen = await page.evaluate(() => JSON.parse(localStorage.getItem('epoch-ii-tutorial') ?? '[]'));
   expect(seen).toContain(ids[0]!.split(':')[0]);
 });
+
+test('b230 UPKEEP-STALL-ADVICE: with unit upkeep eating production the advisor does not name a building 40+ turns away (Granary at 55)', async ({ page }) => {
+  await load(page, B184_2(), 75);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game, pid = g.config.playerCivId;
+    const c = g.cities.find((x: any) => x.civId === pid && x.name === 'Babylon');
+    c.buildings = c.buildings.filter((b: string) => b !== 'granary' && b !== 'temple' && b !== 'library');
+    c.size = 5;
+    const proto = g.units.find((u: any) => u.civId === pid && u.typeId === 'warrior');
+    for (let i = 0; i < 12; i++) g.units.push({ ...proto, id: 90000 + i, homeCityId: c.id, x: c.x, y: c.y });
+    const y = g.cityYield(c);
+    const id = a.suggestProduction(c);
+    const left = id ? Math.max(0, g.prodCost(id) - (c.shields ?? 0)) : 0;
+    return { id, up: y.upkeepShields, sh: y.shields, turns: id && y.shields > 0 ? Math.ceil(left / y.shields) : id ? 999 : 0, unit: !!id && g.getUnitType?.(id) != null && ['warrior', 'phalanx', 'archers', 'archer', 'spearman', 'settler'].includes(id) };
+  });
+  expect(r.up).toBeGreaterThan(0);
+  if (r.id && !r.unit) expect(r.turns).toBeLessThanOrEqual(40);
+});

@@ -14478,6 +14478,24 @@ export class App {
     }
   }
 
+  /**
+   * UPKEEP-STALL-ADVICE (b230): with unit upkeep eating the city's shields, a building that
+   * would take more than 40 turns is not advised (QA: Granary at 55 turns); the city panel's
+   * support line says which units to disband instead.
+   */
+  upkeepStallBuild(city: import('../game/types').City, id: string): boolean {
+    const g = this.game;
+    if (!g || UNIT_TYPES.some((u) => u.id === id) || id === 'coinage') return false;
+    try {
+      const y = g.cityYield(city);
+      if (!((y.upkeepShields ?? 0) > 0)) return false;
+      const left = Math.max(0, g.prodCost(id) - (city.shields ?? 0));
+      return y.shields <= 0 || Math.ceil(left / y.shields) > 40;
+    } catch {
+      return false;
+    }
+  }
+
   suggestProduction(city: import('../game/types').City, fallback = false): string | null {
     const g = this.game!;
     const civ = g.playerCiv;
@@ -14486,6 +14504,7 @@ export class App {
         // UPKEEP-ECONOMY (b206): the advisor never queues a unit the city could not support.
         if (UNIT_TYPES.some((u) => u.id === id) && g.unitSupportWarning(city, id)) return false;
         if (this.settlerStall(city, id)) return false;
+        if (this.upkeepStallBuild(city, id)) return false;
         return canProduce(civ, id) && g.cityCanProduce(city, id) && !coerceCityArray(city, 'buildings').includes(id) && !g.worldProductionBlock(city, id);
       } catch {
         return false;
