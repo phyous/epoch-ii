@@ -7080,6 +7080,17 @@ export class Game {
    * disorder; AI difficulty; Port ×1.5 for ships). Shared by turn processing, the city
    * window, the production picker ETA and the advisors.
    */
+  /**
+   * ADVICE-NEVER-FINISHES (b227 #9/#10): would building `id` here ever complete? No when the
+   * city has no shields left after upkeep (or the new unit's own upkeep takes it there),
+   * unless the box already holds enough for it.
+   */
+  buildWouldFinish(city: City, id: string): boolean {
+    if (UNIT_TYPES.some((u) => u.id === id) && this.unitSupportWarning(city, id)) return false;
+    if (this.cityNetShields(city, this.cityYield(city), id) > 0) return true;
+    return city.production === id && city.shields >= this.prodCost(id);
+  }
+
   cityNetShields(city: City, yld: CityYield = this.cityYield(city), prodId: string | null = city.production, disorder = isInDisorder(city)): number {
     if (disorder) return 0;
     let shields = Math.max(0, yld.shields);

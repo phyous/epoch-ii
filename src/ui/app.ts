@@ -7606,6 +7606,11 @@ export class App {
     return b.effect || '';
   }
 
+  /** The advisers' production picks for a city (b227: also read by tests). */
+  productionAdviceFor(city: City): { id: string; adviser: string; why: string }[] {
+    return productionAdvice(this, city);
+  }
+
   zeroShieldReason(city: City): string {
     const g = this.game;
     if (!g) return '';

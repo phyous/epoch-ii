@@ -163,3 +163,28 @@ test('b227 #8: the Mao audience cease-fire row does not read as a running truce 
   await expect(m).not.toContainText('16 turns without fighting');
   await expect(m).not.toContainText('no treaty stands');
 });
+
+for (const turn of [715, 728] as const) {
+  test(`b227 #9/#10: no adviser recommends a build that never finishes (T${turn})`, async ({ page }) => {
+    await load(page, turn);
+    const names: string[] = await page.evaluate(() => { const g = (window as any).__epochGame; return g.cities.filter((x: any) => x.civId === g.config.playerCivId).map((c: any) => c.name); });
+    const stuck: string[] = []; const bad: string[] = [];
+    for (const n of names) {
+      await openCity(page, n);
+      const r = await page.evaluate((name) => {
+        const a = (window as any).__epochApp; const g = a.game;
+        const c = g.cities.find((x: any) => x.name === name);
+        const ids = [...new Set([...document.querySelectorAll('[data-testid^="prod-advice-"]')].map((e) => e.getAttribute('data-testid')!.slice('prod-advice-'.length)))];
+        const isUnit = (id: string) => { try { return !!g.getUnitType(id)?.domain; } catch { return false; } };
+        const never = ids.filter((id) => g.cityNetShields(c, g.cityYield(c), id) <= 0 || (isUnit(id) && !!g.unitSupportWarning(c, id)));
+        a.hideOverlay?.();
+        return { stuck: g.cityNetShields(c, g.cityYield(c), null) <= 0, never };
+      }, n);
+      if (r.stuck) stuck.push(n);
+      bad.push(...r.never.map((id) => `${n}:${id}`));
+    }
+    console.log(turn, JSON.stringify({ stuck, bad }));
+    expect(stuck.length).toBeGreaterThan(0);
+    expect(bad).toEqual([]);
+  });
+}
