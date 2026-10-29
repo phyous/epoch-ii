@@ -83,3 +83,25 @@ test('b230 FIRST-CLICK-ENDTURN: End Turn Now with a window held behind the menu 
   await page.evaluate(() => (window as any).__epochApp.menuEndTurn());
   await expect(page.getByTestId('ui-toast')).toContainText('Finish the open window first');
 });
+
+test('b230 BUTTON-MORPHS-UNDER-CURSOR: a disc press right after it changes action is ignored; a later one works', async ({ page }) => {
+  await load(page, B184_7(), 195);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp, g = a.game;
+    const before = g.selectedUnitId;
+    const disc = document.querySelector('[data-testid="btn-endturn"]') as HTMLElement;
+    a.syncEndTurnToast();
+    const st = disc.dataset.state;
+    disc.dataset.state = 'production';
+    a.syncEndTurnToast();
+    disc.click();
+    return { st, before, after: g.selectedUnitId, screen: a.screen };
+  });
+  expect(r.st).toBe('unit');
+  expect(r.after).toBe(r.before);
+  expect(r.screen).toBe('playing');
+  await page.waitForTimeout(400);
+  const before = await page.evaluate(() => (window as any).__epochGame.selectedUnitId);
+  await page.getByTestId('btn-endturn').click();
+  await expect.poll(() => page.evaluate(() => (window as any).__epochGame.selectedUnitId)).not.toBe(before);
+});

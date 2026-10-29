@@ -5863,6 +5863,12 @@ export class App {
     // already been answered (the city auto-picked); that press must not jump to the next unit
     // (QA: it selected a Warrior and scrolled the map). It repaints the disc and says why.
     const painted = btn?.dataset.testid === 'btn-endturn' ? btn.dataset.state : undefined;
+    // BUTTON-MORPHS-UNDER-CURSOR (b230): a press within 300 ms of the disc changing action
+    // (Choose production -> Next unit right after End Turn) was meant for the old action.
+    if (painted && performance.now() - Number(btn?.dataset.changedAt ?? -1e9) < 300) {
+      btn?.blur();
+      return;
+    }
     if (painted === 'production' && na.state !== 'production') {
       const who = btn?.dataset.sub;
       this.syncEndTurnToast();
@@ -9102,6 +9108,8 @@ export class App {
     this.placeEndAnyway(state === 'unit' || state === 'research');
     if (disc.dataset.state === state && disc.dataset.count === String(na.count) && disc.dataset.sub === na.sub) return;
     const prev = disc.dataset.state;
+    // BUTTON-MORPHS-UNDER-CURSOR (b230): note when the disc changes action under the pointer.
+    if (prev !== state) disc.dataset.changedAt = String(performance.now());
     disc.dataset.state = state;
     disc.dataset.count = String(na.count);
     disc.dataset.sub = na.sub;
