@@ -88,3 +88,23 @@ test("b227 #5: right after buying, the HUD city card says the build is bought (r
   expect(r.txt.length).toBeGreaterThan(0);
   for (const t of r.txt) expect(t).toMatch(/Bank \(bought, ready at turn end\)/);
 });
+
+test('b227 #6: the climate card waits for the Science Advisor to close, and does not say "0 coastal tiles flooded"', async ({ page }) => {
+  await load(page);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game;
+    a.showSciencePicker ? a.showSciencePicker() : a.showTech();
+    g.pendingWorldEvent = { kind: 'warming', desert: 6, flooded: 0, nearPlayer: 2, polluted: 71 };
+    a.showWorldEventCard();
+    return { overlay: !document.querySelector('[data-testid="overlay"]')!.classList.contains('hidden'), card: !!document.querySelector('[data-testid="world-event-card"]') };
+  });
+  expect(r.overlay).toBe(true);
+  expect(r.card).toBe(false);
+  await page.waitForTimeout(600);
+  await expect(page.getByTestId('world-event-card')).toHaveCount(0);
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay());
+  await expect(page.getByTestId('world-event-card')).toBeVisible();
+  const s = await page.getByTestId('world-event-card-summary').innerText();
+  expect(s).toContain('6 fertile tiles turned to desert or swamp.');
+  expect(s).not.toMatch(/\b0 coastal/);
+});

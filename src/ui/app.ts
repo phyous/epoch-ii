@@ -9271,19 +9271,46 @@ export class App {
    * winter (what changed, how much of it is ours, what to do about it). One OK button;
    * Enter / Esc / a click outside close it.
    */
+  worldEventWait: number | null = null;
+  /** b227 #6: a window, picker, popup or another card is on screen (the climate card waits). */
+  worldEventBlocked(): boolean {
+    const vis = (el: Element | null) => !!el && el.isConnected && !el.classList.contains('hidden') && (el as HTMLElement).getClientRects().length > 0;
+    if (vis(this.root.querySelector('[data-testid="overlay"]'))) return true;
+    if (vis(this.root.querySelector('[data-testid="advisor-popup"]'))) return true;
+    if ([...this.root.querySelectorAll('.confirm-layer')].some((l) => vis(l) && (l as HTMLElement).dataset.testid !== 'world-event-card')) return true;
+    return false;
+  }
+
   showWorldEventCard(): void {
     const g = this.game;
     const ev = g?.pendingWorldEvent;
     if (!g || !ev) return;
+    // WARMING-OVER-ADVISOR (b227 #6): the card waits its turn. Shown while the Science
+    // Advisor's picker (or another window or card) is up, it stacked on top of it; it now
+    // queues until that closes.
+    if (this.worldEventBlocked()) {
+      if (this.worldEventWait === null) {
+        this.worldEventWait = window.setInterval(() => {
+          if (this.game !== g || !g.pendingWorldEvent) { window.clearInterval(this.worldEventWait!); this.worldEventWait = null; return; }
+          if (this.worldEventBlocked()) return;
+          window.clearInterval(this.worldEventWait!);
+          this.worldEventWait = null;
+          this.showWorldEventCard();
+        }, 250);
+      }
+      return;
+    }
     g.pendingWorldEvent = null;
     const id = 'world-event-card';
     this.root.querySelector(`[data-testid="${id}"]`)?.remove();
     const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    // WARMING-ZERO-FLOODED (b227 #6): only what happened is listed ("0 coastal tiles flooded" was noise).
+    const warmed = [ev.desert ? `${plural(ev.desert, 'fertile tile')} turned to desert or swamp` : '', ev.flooded ? `${plural(ev.flooded, 'coastal tile')} flooded` : ''].filter(Boolean);
     const near = ev.nearPlayer > 0 ? ` ${ev.nearPlayer === 1 ? 'One of them is' : `${ev.nearPlayer} of them are`} in your cities' land.` : '';
     const title = ev.kind === 'warming' ? "Climate Scientists' Report" : 'Nuclear Winter';
     const summary =
       ev.kind === 'warming'
-        ? `Global warming has struck: ${plural(ev.desert ?? 0, 'fertile tile')} turned to desert or swamp and ${plural(ev.flooded ?? 0, 'coastal tile')} flooded.${near}`
+        ? warmed.length ? `Global warming has struck: ${warmed.join(' and ')}.${near}` : 'Global warming has struck, but no land changed this time.'
         : `Fallout darkens the skies: ${plural(ev.cooled ?? 0, 'land tile')} froze.${near}`;
     const hint =
       ev.kind === 'warming'
