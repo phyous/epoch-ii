@@ -32,7 +32,7 @@ const selectUnit = (page: Page, id: number) => page.evaluate((uid) => {
 }, id);
 const away = async (page: Page) => { await page.mouse.move(5, 300); };
 const B184_5 = () => fx('b184-5-end.export.json.gz');
-const B184_7 = () => fx('b184-7-end.export.json.gz');
+const B184_7 = () => fx("b184-7-end.export.json.gz"); // T195
 
 test('b230 SETTLER-AUTOREPEAT-STALL: Repeat and the advisor do not build another Settler while Settlers wait at home or food is stalled', async ({ page }) => {
   await load(page, B184_5(), 165);
@@ -54,4 +54,13 @@ test('b230 SETTLER-AUTOREPEAT-STALL: Repeat and the advisor do not build another
   expect(r.sw).toBeFalsy();
   expect(r.viaRepeat).not.toBe('settler');
   expect(r.viaAdvisor).not.toBe('settler');
+});
+
+test('b230 TRADE-NO-ADVICE: broke at max tax, the Trade advisor gives the fix and Uruk\'s advised build is not an upkeep building', async ({ page }) => {
+  await load(page, B184_7(), 195);
+  await page.evaluate(() => (window as any).__epochApp.showAdvisors('trade'));
+  await expect(page.getByTestId('trade-advice')).toContainText(/Marketplace, open trade routes, disband units/);
+  await expect(page.getByTestId('trade-advice')).toContainText('Coinage (needs The Corporation)');
+  const pick = await page.evaluate(() => { const a = (window as any).__epochApp; return a.suggestProduction(a.game.cities.find((c: any) => c.name === 'Uruk'), true); });
+  expect(['library', 'temple', 'granary']).not.toContain(pick);
 });
