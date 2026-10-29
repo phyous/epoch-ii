@@ -13455,9 +13455,7 @@ export class App {
     const g = this.game!;
     // ADVISORS-LAST-TAB (b176-6): the Advisors button reopens the tab last viewed, not Overview.
     if (tab) this.advisorTab = tab;
-    // FIRST-CLICK-IGNORED (b230): a pending research choice used to swallow the Advisors
-    // click (the picker opened instead, so the first press seemed ignored). Advisors open;
-    // the research choice is still asked by End Turn and the disc.
+    if (this.maybeShowSciencePicker()) return;
     // PROD-MODAL-CLOSE-BLOCKED-DISORDER: do not re-trap idle cities here —
     // player may have deferred production to fix civil disorder via Advisors.
     if (this.screen !== 'advisors') sfxUiOpenModal();

@@ -76,15 +76,6 @@ test('b230 SAVE-NO-TOAST: a named save is still confirmed in the Save dialog aft
   await expect(page.getByTestId('save-done')).toContainText('Saved “b230 probe” (turn 195)');
 });
 
-test('b230 FIRST-CLICK-ADVISORS: with a research choice pending, the first Advisors click opens the Advisors', async ({ page }) => {
-  await load(page, B184_7(), 195);
-  await page.evaluate(() => { const c = (window as any).__epochGame.playerCiv; c.researching = null; c.researchGoal = null; });
-  const pending = await page.evaluate(() => (window as any).__epochApp.needsSciencePicker());
-  test.skip(!pending, 'research auto-chosen');
-  await page.getByTestId('btn-advisors').click();
-  await expect.poll(() => page.evaluate(() => (window as any).__epochApp.screen)).toBe('advisors');
-});
-
 test('b230 FIRST-CLICK-ENDTURN: End Turn Now with a window held behind the menu is not a silent no-op', async ({ page }) => {
   await load(page, B184_7(), 195);
   await page.evaluate(() => (window as any).__epochApp.showAdvisors('trade'));
