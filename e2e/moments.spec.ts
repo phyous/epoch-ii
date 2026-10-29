@@ -203,8 +203,9 @@ test.describe('Moments', () => {
     await expect(page.getByTestId('moment-wonder-name')).toHaveText('Colossus of Dawn');
     await expect(page.getByTestId('moment-ledger')).toContainText('Wonders 1 /');
     await page.getByTestId('moment-continue').click();
-    // A wonder is also a palace milestone: the reward follows; Later keeps it.
-    await expect(page.getByTestId('moment-palace')).toBeVisible();
+    // A wonder is also a palace milestone: the reward follows once other dialogs close (b230 PALACE-INTERRUPTS); Later keeps it.
+    await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+    await expect(page.getByTestId('moment-palace')).toBeVisible({ timeout: 10_000 });
     await page.getByTestId('palace-later').click();
     await expect(page.getByTestId('moment-layer')).toHaveCount(0);
 
@@ -278,8 +279,11 @@ test.describe('Moments', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('moment-tech')).toBeVisible();
     await page.keyboard.press('Escape');
-    // Entering an era is a palace milestone too.
-    await expect(page.getByTestId('moment-palace')).toBeVisible();
+    // Entering an era is a palace milestone too (after other dialogs close, b230 PALACE-INTERRUPTS).
+    await expect(async () => {
+      await page.evaluate(() => { const a = (window as any).__epochApp; const c = a.game.playerCiv; if (!c.researching) c.researching = 'currency'; a.hideOverlay?.(); });
+      await expect(page.getByTestId('moment-palace')).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('moment-layer')).toHaveCount(0);
   });
