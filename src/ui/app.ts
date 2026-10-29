@@ -14431,6 +14431,25 @@ export class App {
    * Advisor pick for an idle city: a defender if the city is empty, early settlers,
    * then the civic building that helps most at this size. Null when nothing fits.
    */
+  /**
+   * SETTLER-AUTOREPEAT-STALL (b230): a city does not build another Settler (Repeat or the
+   * advisor) while one of its own Settlers sits idle, or while its food is 0 or below (QA:
+   * Sumer kept building Settlers at T181/T191 with 3 idle at home and food stalled).
+   */
+  settlerStall(city: import('../game/types').City, id: string): boolean {
+    const g = this.game;
+    if (!g) return false;
+    const ut = UNIT_TYPES.find((u) => u.id === id);
+    if (!ut || !((ut as { popCost?: number }).popCost ?? 0)) return false;
+    try {
+      const idle = g.units.some((u) => u.civId === city.civId && u.homeCityId === city.id && ((g.getUnitType(u.typeId) as { popCost?: number }).popCost ?? 0) > 0 && !['goto', 'auto'].includes(String(u.orders ?? '')) && !(u as { gotoX?: number }).gotoX);
+      if (idle) return true;
+      return g.cityYield(city).food <= 0;
+    } catch {
+      return false;
+    }
+  }
+
   suggestProduction(city: import('../game/types').City, fallback = false): string | null {
     const g = this.game!;
     const civ = g.playerCiv;
@@ -14438,6 +14457,7 @@ export class App {
       try {
         // UPKEEP-ECONOMY (b206): the advisor never queues a unit the city could not support.
         if (UNIT_TYPES.some((u) => u.id === id) && g.unitSupportWarning(city, id)) return false;
+        if (this.settlerStall(city, id)) return false;
         return canProduce(civ, id) && g.cityCanProduce(city, id) && !coerceCityArray(city, 'buildings').includes(id) && !g.worldProductionBlock(city, id);
       } catch {
         return false;
@@ -14543,7 +14563,7 @@ export class App {
           if (canProduce(g.playerCiv, entry.finishedId) && g.cityCanProduce(city, entry.finishedId)) pick = entry.finishedId;
           // REBUILD-AFTER-DISBAND (b206): Repeat skips a unit the city can no longer support
           // (Pompeii rebuilt the Warrior upkeep had just disbanded); the advisor picks instead.
-          if (pick && g.unitSupportWarning(city, pick)) {
+          if (pick && (g.unitSupportWarning(city, pick) || this.settlerStall(city, pick))) {
             blockedId = pick;
             pick = null;
             repeatBlocked = true;
@@ -14572,7 +14592,8 @@ export class App {
         if (this.repeatStopSaid.get(city.id) !== blockedId) {
           const nm = UNIT_TYPES.find((u) => u.id === blockedId)?.name ?? blockedId;
           const pn = pick ? (UNIT_TYPES.find((u) => u.id === pick)?.name ?? BUILDINGS.find((b) => b.id === pick)?.name ?? pick) : null;
-          g.log(`${city.name} stops repeating ${nm}: it could not support another one. ${pn ? `It builds ${pn} instead.` : 'Choose what it builds next.'}`, 'info', city, [pid]);
+          const why = this.settlerStall(city, blockedId) && !g.unitSupportWarning(city, blockedId) ? 'its Settlers wait at home or its food is stalled' : 'it could not support another one';
+          g.log(`${city.name} stops repeating ${nm}: ${why}. ${pn ? `It builds ${pn} instead.` : 'Choose what it builds next.'}`, 'info', city, [pid]);
         }
         this.repeatStopSaid.set(city.id, blockedId);
       }

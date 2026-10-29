@@ -1,0 +1,57 @@
+/**
+ * b230 QA: b184 (Babylonians T135-T200) and the b229 lows.
+ */
+import { test, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { loadExport } from './b204-helpers';
+
+const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url));
+const B184 = () => fx('b184-1-t40.export.json.gz');
+const load = async (page: Page, buf: Buffer = B184(), turn = 40) => {
+  test.setTimeout(150_000);
+  await loadExport(page, buf, turn);
+  await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+};
+const endTurn = async (page: Page) => {
+  const t0 = await page.evaluate(() => { const a = (window as any).__epochApp; a.hideOverlay?.(); const t = a.game.turn as number; a.doEndTurnNow(); return t; });
+  for (let k = 0; k < 80 && (await page.evaluate(() => (window as any).__epochGame.turn)) <= t0; k++) {
+    await page.evaluate(() => {
+      const b = document.querySelector('[data-testid="overlay"]:not(.hidden) [data-prod-id], [data-testid="overlay"]:not(.hidden) .prod-item') as HTMLElement | null;
+      if (b) b.click(); else if (!document.querySelector('[data-testid="turn-report"]:not(.hidden)')) (window as any).__epochApp.hideOverlay?.();
+    });
+    await page.waitForTimeout(250);
+  }
+  await page.waitForTimeout(1500);
+};
+const logTexts = (page: Page) => page.evaluate(() => ((window as any).__epochGame.logEntries ?? []).map((l: any) => `${l.turn}|${l.text}`) as string[]);
+
+const B184_2 = () => fx('b184-2-end.export.json.gz');
+const selectUnit = (page: Page, id: number) => page.evaluate((uid) => {
+  const a = (window as any).__epochApp, g = a.game;
+  g.selectedUnitId = uid; a.updateHUD?.(); a.renderActionBar?.();
+}, id);
+const away = async (page: Page) => { await page.mouse.move(5, 300); };
+const B184_5 = () => fx('b184-5-end.export.json.gz');
+const B184_7 = () => fx('b184-7-end.export.json.gz');
+
+test('b230 SETTLER-AUTOREPEAT-STALL: Repeat and the advisor do not build another Settler while Settlers wait at home or food is stalled', async ({ page }) => {
+  await load(page, B184_5(), 165);
+  const r = await page.evaluate(() => {
+    const a = (window as any).__epochApp; const g = a.game; const pid = g.config.playerCivId;
+    const sumer = g.cities.find((c: any) => c.name === 'Sumer');
+    sumer.size = Math.max(sumer.size, 3);
+    sumer.production = null; sumer.autoProd = 'repeat';
+    for (const u of g.units) if (u.civId === pid && u.typeId === 'settler') u.homeCityId = sumer.id;
+    g.units = g.units.filter((u: any) => !(u.homeCityId === sumer.id && u.typeId !== 'settler'));
+    const sw = g.unitSupportWarning(sumer, 'settler');
+    g.playerProductionIdleQueue = [{ cityId: sumer.id, finishedId: 'settler', finishedName: 'Settler' }];
+    a.autoChooseProduction();
+    const viaRepeat = sumer.production;
+    sumer.production = null; sumer.autoProd = 'advisor';
+    const viaAdvisor = a.suggestProduction(sumer, true);
+    return { viaRepeat, viaAdvisor, sw };
+  });
+  expect(r.sw).toBeFalsy();
+  expect(r.viaRepeat).not.toBe('settler');
+  expect(r.viaAdvisor).not.toBe('settler');
+});
