@@ -59,7 +59,7 @@ test("b225 #3: the Government screen carries the Domestic Advisor's recommendati
     const el = document.querySelector('[data-testid="gov-advice"]') as HTMLElement | null;
     return {
       text: el?.innerText ?? '',
-      war: a.govAdviceText({ ...civ, atWar: [1], anarchyTurns: 0 }, ['collective', 'monarchy', 'commonwealth']),
+      war: a.govAdviceText({ ...civ, atWar: [2], anarchyTurns: 0 }, ['collective', 'monarchy', 'commonwealth']),
       peace: a.govAdviceText({ ...civ, atWar: [], anarchyTurns: 0, government: 'monarchy' }, ['collective', 'monarchy', 'commonwealth']),
     };
   });

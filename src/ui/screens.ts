@@ -794,6 +794,8 @@ function bindSaveForm(app: App, host: HTMLElement, form: HTMLFormElement, nameIn
 }
 
 /** Save / Load screen. `fromTitle` hides saving (no game) and loads straight into play. */
+const saveDisarmHandlers = new WeakMap<HTMLElement, (ev: Event) => void>();
+
 export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boolean } = {}): void {
   const g = app.game;
   const canSave = !!g && !opts.fromTitle && !g.gameOver;
@@ -848,7 +850,7 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     const isArmedDel = armed === `del:${key}`;
     const saveBtn =
       canSave && kind !== 'auto'
-        ? `<button type="button" data-save-to="${key}" data-testid="save-to-${key}" class="btn btn--sm ${isArmedSave ? 'btn--danger armed' : 'btn--secondary'}">${isArmedSave ? 'Overwrite?' : 'Save here'}</button>`
+        ? `<button type="button" data-save-to="${key}" data-testid="save-to-${key}" class="btn btn--sm ${isArmedSave ? 'btn--danger armed' : 'btn--secondary'}">${isArmedSave ? 'Overwrite?' : 'Save here'}</button>${isArmedSave ? `<button type="button" class="btn btn--sm btn--ghost" data-save-cancel="${key}" data-testid="save-cancel-${key}">Cancel</button>` : ''}`
         : '';
     const loadBtn = `<button type="button" class="btn btn--sm ${primaryLoad === key ? 'btn--primary' : 'btn--secondary'}" data-load="${key}" data-testid="load-${key}">${glyph('load')}Load</button>`;
     // QUICKSAVE-NO-DELETE: the Quick Save gets the same two-press Delete as every other save.
@@ -987,6 +989,24 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
   };
   const x = host.querySelector('[data-testid="btn-modal-close"]');
   x?.addEventListener('click', close);
+  // SAVE-OVERWRITE-NO-CANCEL (b226): an armed "Overwrite?" (or "Delete?") has a Cancel, and a
+  // click anywhere else in the dialog disarms it (the arm never sits there waiting).
+  const disarm = (ev: Event) => {
+    const t = ev.target as HTMLElement | null;
+    if (!app.saveArmed?.startsWith('save:') || t?.closest?.('[data-save-to],[data-del]')) return;
+    app.saveArmed = null;
+    // In place, not a re-render: the click may be focusing the name field or submitting the form.
+    host.querySelectorAll<HTMLElement>('[data-save-to].armed').forEach((b) => {
+      b.classList.remove('btn--danger', 'armed');
+      b.classList.add('btn--secondary');
+      b.textContent = 'Save here';
+    });
+    host.querySelectorAll('[data-save-cancel]').forEach((b) => b.remove());
+  };
+  const prevDisarm = saveDisarmHandlers.get(host);
+  if (prevDisarm) host.removeEventListener('click', prevDisarm);
+  saveDisarmHandlers.set(host, disarm);
+  host.addEventListener('click', disarm);
   host.querySelectorAll('[data-save-to]').forEach((b) =>
     b.addEventListener('click', () => {
       const key = (b as HTMLElement).dataset.saveTo!;

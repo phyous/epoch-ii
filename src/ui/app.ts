@@ -106,7 +106,8 @@ import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
-import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount } from '../game/plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount, unitPlural } from '../game/plural';
+import { eraName } from '../game/techFlavor';
 import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, commodityKnown, routesOf } from '../game/trade';
@@ -744,6 +745,9 @@ export class App {
   /** DISBAND-CONFIRM-DROPPED (b210): the unit a press on an armed Confirm will disband. */
   disbandPress: number | null = null;
   disbandClickSwallowUntil = 0;
+  /** REPORT-SUMMARY-REPEATS (b226): advisor warnings standing when the last report was built. */
+  advisorWarnShown = new Set<string>();
+  advisorWarnGame: unknown = null;
   /** UPKEEP-WARN-REPEATS (b208): the at-risk warning each city last showed, and on which turn. */
   /**
    * TAX-SHIFT-TOAST (b212): a Science or Luxury slider that moves the tax rate says so, from
@@ -2332,6 +2336,7 @@ export class App {
 
   /** DISBAND-CONFIRM-TIMEOUT: 'Confirm? (Ns)' while Disband is armed. */
   disbandArmLabel(): string {
+    if (performance.now() >= this.disbandArmUntil) return 'Confirm?';
     const left = Math.max(1, Math.ceil((this.disbandArmUntil - performance.now()) / 1000));
     return `Confirm? (${left}s)`;
   }
@@ -2365,6 +2370,24 @@ export class App {
       if (armed) b.style.setProperty('--arm-left', String(Math.max(0, (this.disbandArmUntil - performance.now()) / DISBAND_ARM_MS)));
       else b.style.removeProperty('--arm-left');
     });
+  }
+
+  /** DISBAND-CONFIRM-ONE-CLICK (b226): the pointer is resting on the armed Confirm button. */
+  disbandConfirmHovered(): boolean {
+    if (this.disbandArmedId === null) return false;
+    return [...this.root.querySelectorAll<HTMLElement>(`[data-armed-for="${this.disbandArmedId}"]`)].some((b) => b.isConnected && b.matches(':hover'));
+  }
+
+  /** DISBAND-CONFIRM-ONE-CLICK (b226): the arm never lapses under a pointer resting on Confirm
+   *  (a player who reads the button, or a screenshot-paced click, then clicks it once); the
+   *  countdown runs out to a plain 'Confirm?' that waits until the pointer leaves. */
+  lapseDisbandArm(): void {
+    if (this.disbandConfirmHovered()) {
+      this.disbandArmTimer = window.setTimeout(() => this.lapseDisbandArm(), 250);
+      this.syncDisbandCountdown();
+      return;
+    }
+    this.expireDisbandArm();
   }
 
   /** The Disband arm lapsed: revert the button (and a sheet opened just for it) and say so. */
@@ -5592,7 +5615,7 @@ export class App {
           const dirList = dirs.length > 1 ? `${dirs.slice(0, -1).join(', ')} and ${dirs[dirs.length - 1]}` : dirs[0];
           // FOREIGN-UNIT-STARVES-CITY (b221): name the unit types too ("Chinese units (Warrior, Engineers)").
           const types = [...new Set(w.map((x) => x.typed.replace(x.unit.replace(/ unit$/, ''), '').trim()).filter((t) => t && t !== 'unit'))];
-          const whoMany = (w.every((x) => x.unit === first.unit) ? `${first.unit.replace(/^An? /, '')}s` : 'foreign units') + (types.length ? ` (${types.join(', ')})` : '');
+          const whoMany = (w.every((x) => x.unit === first.unit) ? unitPlural(first.unit.replace(/^An? /, '')) : 'foreign units') + (types.length ? ` (${types.join(', ')})` : '');
           let by_ =
             w.length === 1
               ? `its ${first.terrain} tile to the ${first.dir} is blocked by ${lower(first.typed)}`
@@ -6362,7 +6385,18 @@ export class App {
     }
     if (!picks.length) {
       try {
-        for (const r of buildAdvisorReports(g)) for (const l of r.lines) if ((l.tone === 'warn' || l.tone === 'war') && picks.length < 3) picks.push({ text: `⚠ ${l.text}`, kind: 'warn' });
+        // REPORT-SUMMARY-REPEATS (b226): an advisor's standing warning ('5 cities make no spare
+        // shields', 'At war with: only the Barbarians', '2 cities without a garrison') is said
+        // once, and again only when its text changes (or it lapses and returns).
+        if (this.advisorWarnGame !== g) { this.advisorWarnGame = g; this.advisorWarnShown = new Set(); }
+        const standing: string[] = [];
+        for (const r of buildAdvisorReports(g)) for (const l of r.lines) if (l.tone === 'warn' || l.tone === 'war') standing.push(l.text);
+        const said = new Set<string>();
+        for (const text of standing) {
+          if (this.advisorWarnShown.has(text)) said.add(text);
+          else if (picks.length < 3) { picks.push({ text: `⚠ ${text}`, kind: 'warn' }); said.add(text); }
+        }
+        this.advisorWarnShown = said;
       } catch { /* belt */ }
     }
     if (!picks.length) {
@@ -6446,7 +6480,11 @@ export class App {
    * without war weariness (Communism, Fundamentalism, Monarchy).
    */
   govAdviceText(civ: CivState, avail: string[]): string {
-    const atWar = (civ.atWar ?? []).length > 0;
+    // GOV-ADVICE-BARBARIAN-WAR (b226): the Barbarians are always hostile, so they are no war
+    // to plan a government around; only a living civilization the Diplomacy screen shows at
+    // war counts (the same rule as the Foreign / Military advisors).
+    const civs = this.game?.civs ?? [];
+    const atWar = (civ.atWar ?? []).some((id) => id !== BARBARIAN_CIV_ID && !civs[id]?.isBarbarian && civs[id]?.alive !== false);
     const order = atWar ? ['collective', 'creed', 'monarchy', 'senate', 'commonwealth', 'autocracy'] : ['commonwealth', 'senate', 'collective', 'monarchy', 'creed', 'autocracy'];
     const best = order.find((id) => avail.includes(id) || civ.government === id);
     if (!best) return '';
@@ -7156,7 +7194,7 @@ export class App {
           // ('Confirm? (8s)'); when it lapses the button reverts and a toast says so.
           this.clearDisbandArmTimers();
           this.disbandArmUntil = performance.now() + DISBAND_ARM_MS;
-          this.disbandArmTimer = window.setTimeout(() => this.expireDisbandArm(), DISBAND_ARM_MS);
+          this.disbandArmTimer = window.setTimeout(() => this.lapseDisbandArm(), DISBAND_ARM_MS);
           this.disbandArmTick = window.setInterval(() => this.syncDisbandCountdown(), 250);
           this.renderActionBar();
           this.syncDisbandCountdown();
@@ -11234,7 +11272,14 @@ export class App {
         : 'Nothing is being built. Choose what to make next.';
     // BUY-UNSUPPORTABLE-UNIT: a unit build the city could not support once finished says so
     // here too (the same line the Buy dialog leads with).
-    const supportWarn = prodU ? g.unitSupportWarning(city, prodU.id) : '';
+    let supportWarn = prodU ? g.unitSupportWarning(city, prodU.id) : '';
+    // POMPEII-UPKEEP-CONTRADICTS (b226): beside "spends all N shields supporting its units …
+    // nothing is disbanded while it keeps them", the Buy dialog's "can't be supported and will
+    // be disbanded next turn" read as if a unit kept now were going. The build never finishes
+    // at 0 shields a turn; only buying it would: the line says so.
+    if (supportWarn && prodU && g.upkeepAtRiskText(city)) {
+      supportWarn = `${prodU.name} never finishes at 0 shields a turn. If you buy it: ${supportWarn.replace(/ (will be|would be) disbanded next turn/, ' would be disbanded the turn after')}`;
+    }
     const projPct = coinage ? 0 : pctOf(Math.min(perTurn, Math.max(0, prodCost - shields)), prodCost);
     const buildSec = `<section class="city-sec city-now storage-box prod-box" data-tab="production" data-testid="yield-shields">
         <div class="city-eyebrow"><span>Building</span><span class="city-eyebrow-r"><span data-testid="yield-shield-rate"${shieldNet < 0 ? ' class="yield-neg"' : ''}>${shieldNetText}</span> ${nounFor(Math.abs(shieldNet), 'shield')}/turn ${upkeepLine}${wasteLine}</span></div>
@@ -11896,7 +11941,7 @@ export class App {
     const bandsHtml = bands
       .map(
         (b) =>
-          `<div class="tech-era-band era-${b.era}" style="left:${b.from * layout.colW + 16}px;width:${(b.to - b.from + 1) * layout.colW - 8}px;height:${layout.height}px"><span class="tech-era-label">${b.era} age</span></div>`
+          `<div class="tech-era-band era-${b.era}" style="left:${b.from * layout.colW + 16}px;width:${(b.to - b.from + 1) * layout.colW - 8}px;height:${layout.height}px"><span class="tech-era-label">${eraName(b.era)}</span></div>`
       )
       .join('');
 
@@ -12007,7 +12052,7 @@ export class App {
                   <div class="tech-detail-head">
                     <h3 data-testid="tech-detail-name">${selectedTech.name}</h3>
                     <button type="button" class="pedia-help" data-pedia-open="${selectedTech.id}" data-testid="tech-pedia-btn" title="Open ${escAttr(selectedTech.name)} in the Civilopedia" aria-label="Civilopedia: ${escAttr(selectedTech.name)}">?</button>
-                    <span class="tech-detail-era">${selectedTech.era}</span>
+                    <span class="tech-detail-era" data-testid="tech-detail-era" title="Era">${eraName(selectedTech.era)}</span>
                   </div>
                   <p class="tech-detail-meta" data-testid="tech-detail-cost">Cost ${researchCostText(this.treeCostLabel(civ, selectedTech.id), turnsN, ' at current rate')} · <span class="tech-state-pill tech-${selectedState}">${selectedState}</span></p>
                 </div>
@@ -12365,8 +12410,7 @@ export class App {
       const step = nextGoalStep(civ, civ.researchGoal);
       // Start the first step now unless a different advance is already under way.
       if (step && (!civ.researching || civ.researchProgress === 0)) {
-        civ.researching = step;
-        civ.researchProgress = 0;
+        civ.researching = step; // (b226: a carried pool after a discovery stays)
       }
       this.showToast(`Research goal: ${getTech(civ.researchGoal)?.name}. Next: ${getTech(civ.researching ?? step ?? '')?.name ?? '—'}.`);
       if (this.sciencePickerGate && civ.researching) {
@@ -13474,8 +13518,9 @@ export class App {
     if (state !== 'available' && state !== 'researching') return;
     sfxUiConfirm();
     if (civ.researching !== techId) {
+      // RESEARCH-OVERFLOW (b226): the carried beakers go to the first pick after a discovery.
+      if (civ.researching) civ.researchProgress = 0;
       civ.researching = techId;
-      civ.researchProgress = 0;
     }
     // SP-05: tree "Research this" satisfies the picker gate
     if (this.sciencePickerGate) {
@@ -13505,8 +13550,10 @@ export class App {
       return;
     }
     sfxUiConfirm();
+    // RESEARCH-OVERFLOW (b226): after a discovery the beakers of the cities that came after it
+    // (Civ II) wait for the next pick; only switching away from a started advance loses them.
+    if (civ.researching && civ.researching !== techId) civ.researchProgress = 0;
     civ.researching = techId;
-    civ.researchProgress = 0;
     this.dismissSciencePickerGate();
     this.hideOverlay();
     g.screen = 'playing';

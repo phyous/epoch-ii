@@ -3,12 +3,17 @@
  * plural(3, 'turn') → "3 turns", plural(2, 'city', 'cities') → "2 cities".
  * Zero takes the plural ("0 specialists"), as in English.
  */
-export function plural(n: number, one: string, many = `${one}s`): string {
+export function plural(n: number, one: string, many = defaultPlural(one)): string {
   return `${n} ${nounFor(n, one, many)}`;
 }
 
+/** ENGINEERSS (b226): a name already plural ("Engineers", "Alpine Troops") is its own plural. */
+function defaultPlural(one: string): string {
+  return isPluralName(one) ? one : `${one}s`;
+}
+
 /** Just the noun: nounFor(1, 'unit') → "unit", nounFor(4, 'unit') → "units". */
-export function nounFor(n: number, one: string, many = `${one}s`): string {
+export function nounFor(n: number, one: string, many = defaultPlural(one)): string {
   return Math.abs(n) === 1 ? one : many;
 }
 
@@ -79,4 +84,12 @@ export function unitPlural(name: string): string {
  */
 export function unitCount(n: number, name: string): string {
   return `${n === 0 ? 'no' : n} ${Math.abs(n) === 1 ? name : unitPlural(name)}`;
+}
+
+/**
+ * ONE-ENGINEERS (b226): "one Warrior", but "one of its Engineers" for a name that is already
+ * plural ("one Engineers" read wrong).
+ */
+export function oneOf(name: string, whose = 'its'): string {
+  return isPluralName(name) ? `one of ${whose} ${name}` : `one ${name}`;
 }

@@ -254,7 +254,7 @@ import {
   syncEraMusic,
   playEraBed,
 } from './sound';
-import { plural, nounFor, aOrAn, wasWere, hasHave, unitPlural, unitCount } from './plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave, unitPlural, unitCount, oneOf } from './plural';
 
 
 const JOB_LABEL: Record<TerrainJob, string> = {
@@ -5454,6 +5454,27 @@ export class Game {
    * processCivEconomy applies: cities in civil disorder yield none, each city's
    * science is floored at 0, AI civs get their difficulty multiplier.
    */
+  /**
+   * RESEARCH-OVERFLOW (b226): the turn's beakers city by city, in the order Civ II adds them
+   * (the most recently founded city first). Sums to researchBeakers(civ).
+   */
+  researchBeakerParts(civ: CivState): number[] {
+    const raw: number[] = [];
+    const mine = this.cities.filter((c) => c.civId === civ.id && !isInDisorder(c)).sort((a, b) => b.id - a.id);
+    for (const city of mine) raw.push(Math.max(0, calcCityYield(city, this.map, civ, this.capitalDistance(city), this.cities).science));
+    if (civ.id === this.config.playerCivId) return raw;
+    const m = difficultyProfile(this.config.difficulty).aiScience;
+    let cum = 0;
+    let prev = 0;
+    return raw.map((b) => {
+      cum += b;
+      const now = Math.floor(cum * m);
+      const part = now - prev;
+      prev = now;
+      return part;
+    });
+  }
+
   researchBeakers(civ: CivState): number {
     let beakers = 0;
     for (const city of this.cities) {
@@ -7834,7 +7855,7 @@ export class Game {
     // DISBAND-MSG-SAME-TYPE (b208): with more of that type still supported, say one went and how
     // many stay, so the Archers still in Neapolis do not read as the one disbanded.
     const left = this.units.filter((o) => o.homeCityId === city.id && o.civId === u.civId && o.typeId === u.typeId).length;
-    const who = left > 0 ? `one ${name}` : name;
+    const who = left > 0 ? oneOf(name) : name;
     // NEAPOLIS-UPKEEP-WORDING (b220): "(2 more stays)" read oddly; say how many are left.
     const rest = `; ${unitCount(Math.max(0, left), name)} left`;
     let sd = supportDisbandTurn.get(this);
@@ -8185,7 +8206,7 @@ export class Game {
     if (!restored) this.checkGovernmentCollapse(civ);
     // Goal set but nothing picked (e.g. goal chosen while idle): start its next step.
     if (!civ.researching && civ.researchGoal) advanceResearchGoal(civ);
-    const done = advanceResearch(civ, beakers, this.researchCostFn(civ));
+    const done = advanceResearch(civ, this.researchBeakerParts(civ), this.researchCostFn(civ));
     if (done) {
       const name =
         done === 'future_tech' ? `Future Tech ${civ.futureTechs ?? 1}` : getTech(done)?.name ?? done.replace(/_/g, ' ');
