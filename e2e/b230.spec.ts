@@ -342,3 +342,24 @@ test('b230 PALACE-INTERRUPTS: a palace reward earned on a discovery turn waits u
   await page.getByTestId('science-begin').click({ timeout: 2000 }).catch(() => {});
   await expect.poll(palaceUp, { timeout: 15_000 }).toBe(true);
 });
+
+for (const at of ['after1', 'after2'] as const) test(`b230 SAVENAME-TRIPLECLICK-TYPED (${at}): keys typed while the triple-click is still in progress are kept`, async ({ page }) => {
+  await load(page);
+  {
+    await page.getByTestId('btn-menu').click();
+    await page.getByTestId('btn-saves').first().click();
+    const input = page.getByTestId('save-name-input');
+    await input.waitFor();
+    await page.waitForTimeout(200);
+    const b = (await input.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    for (let i = 1; i <= 3; i++) {
+      await page.mouse.down({ clickCount: i });
+      await page.mouse.up({ clickCount: i });
+      if ((at === 'after1' && i === 1) || (at === 'after2' && i === 2)) await page.keyboard.type('b18');
+    }
+    await page.keyboard.type('4-13-t300');
+    await expect(input).toHaveValue('b184-13-t300');
+    await page.evaluate(() => (window as any).__epochApp.hideOverlay?.());
+  }
+});

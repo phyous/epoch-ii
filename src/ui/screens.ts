@@ -1061,7 +1061,23 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
     // the selection, then the click-time select-all swallowed it ('b181-…' saved as '181-…').
     // The click only re-selects when nothing was typed since the press.
     let pressValue: string | null = null;
+    // SAVENAME-TRIPLECLICK-TYPED (b230): keys typed while the triple-click was still in
+    // progress (after the first or second press) were wiped by the third press's select-all
+    // or the double-click word select ('b184-13-t300' saved as '4-13-t300'). Once the name
+    // changed since the first press of this click run, later presses keep the caret at the end.
+    let runValue: string | null = null;
+    let typedInRun = false;
     nameInput.addEventListener('mousedown', (e) => {
+      if (e.detail <= 1) { runValue = nameInput.value; typedInRun = false; }
+      if (e.detail >= 2 && runValue !== null && nameInput.value !== runValue) {
+        e.preventDefault();
+        nameInput.focus();
+        const n = nameInput.value.length;
+        nameInput.setSelectionRange(n, n);
+        pressValue = null;
+        typedInRun = true;
+        return;
+      }
       if (e.detail >= 3) {
         e.preventDefault();
         nameInput.focus();
@@ -1070,7 +1086,8 @@ export function showSaves(app: App, opts: { fromTitle?: boolean; focusName?: boo
       }
     });
     nameInput.addEventListener('click', (e) => {
-      if (e.detail >= 3 && (pressValue === null || nameInput.value === pressValue)) nameInput.select();
+      if (e.detail >= 3 && !typedInRun && (pressValue === null || nameInput.value === pressValue)) nameInput.select();
+      if (e.detail >= 3) typedInRun = false;
       pressValue = null;
     });
   }
