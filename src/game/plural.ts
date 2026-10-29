@@ -71,3 +71,12 @@ export function unitPlural(name: string): string {
   if (/[^aeiou]y$/.test(n)) return `${n.slice(0, -1)}ies`;
   return `${n}s`;
 }
+
+/**
+ * UNIT-PLURALS (b223): a count of units by name, the one helper for it — unitCount(2,
+ * 'Musketman') → "2 Musketmen", unitCount(0, 'Rifleman') → "no Riflemen",
+ * unitCount(3, 'Engineers') → "3 Engineers", unitCount(1, 'Alpine Troops') → "1 Alpine Troops".
+ */
+export function unitCount(n: number, name: string): string {
+  return `${n === 0 ? 'no' : n} ${Math.abs(n) === 1 ? name : unitPlural(name)}`;
+}

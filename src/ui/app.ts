@@ -106,7 +106,7 @@ import { maybeAutoEndTurn } from './autoEnd';
 import { mountUnitStack } from './unitStack';
 import { TIPS, tipsEnabled as tipsOn, setTipsEnabled as setTipsOn, tipSeen, markTipSeen, type TipId } from './tips';
 import { foodKeptOnGrowth, growthBlocker, canGrow, civBuildingMaintenance, calcCityYield, foodNeeded, workedTiles, toggleWorkedTile, ensureWorkedTiles, hydrateCity, coerceCityArray, coerceArrayProp, asArray, setScienceRate, setLuxRate, updateHappiness, normalizedRates, isInDisorder, idleCitizens, addSpecialist, cycleSpecialist, ensureSpecialistsShape, specialistCount, cityBuildingMaintenance, canSellBuilding, sellBuildingRefund, tileBaseYield, tileImprovementAdds, previewYieldIfToggle, cityTileFlags, hooverPowers, assignSpecialistFromLand, starveTurnsLeft, tileWorkBlock } from '../game/economy';
-import { plural, nounFor, aOrAn, wasWere, hasHave } from '../game/plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave, unitCount } from '../game/plural';
 import type { Tile, GameLogEntry, City, CivState } from '../game/types';
 import { GOVERNMENTS, availableGovernments, getGovernment, governmentLabel, commonwealthWarUnrest, celebrationName, rulerTitle, selectableGovernments, maxRate as govMaxRate, revolutionAnarchyTurns } from '../game/government';
 import { citySupplies, cityDemands, commodityName, commodityKnown, routesOf } from '../game/trade';
@@ -3462,7 +3462,7 @@ export class App {
       ).length;
       if (mates >= 2 && cm.stackKillChance) {
         const k = cm.stackKillChance(u, d, tile, defCity, mates, techAttackBonus(g.civs[u.civId]!, u), techDefenseBonus(g.civs[d.civId]!, d, !!defCity));
-        outlook += `${outlook ? ' · ' : ''}all ${mates} ${ut.name}s: ${Math.round(k * 100)}% to kill it`;
+        outlook += `${outlook ? ' · ' : ''}all ${unitCount(mates, ut.name)}: ${Math.round(k * 100)}% to kill it`;
       }
     } catch {
       /* optional */
@@ -6094,7 +6094,10 @@ export class App {
       if (seen.has(text)) continue;
       // NOTIF-SPAM (b207): the player's own Sentry order and a city taking back a tile a
       // passing unit had blocked are routine — kept in the log, not the report or the stack.
-      if (/ on sentry duty\.$| again: the unit that blocked it has left\.$/.test(text)) continue;
+      // SENTRY-ORDER-NOT-ON-CARD (b223): an order the player gave last turn is listed under
+      // "your orders" with the rest of them (its Wake was), as in the Log.
+      if (/ again: the unit that blocked it has left\.$/.test(text)) continue;
+      if (/ on sentry duty\.$/.test(text) && prevOf(e) === undefined) continue;
       // WARMING-EVENT-INVISIBLE: global world events (no position, no city of ours) lead.
       if (e.tag === 'world') {
         seen.add(text);
@@ -6903,7 +6906,9 @@ export class App {
         const beforeCities = coerceArrayProp<(typeof g.cities)[number]>(g, 'cities').filter(
           (c) => c.civId === g.config.playerCivId
         ).length;
+        g.statusMessage = '';
         const ok = g.foundCity(u);
+        if (!ok && g.statusMessage) this.showToast(g.statusMessage);
         if (ok) this.namePromptCityId = g.selectedCityId;
         if (ok) this.centerAbovePanel(u.x, u.y);
         if (ok && beforeCities === 0) this.pendingSciencePickerAfterCity = true;
@@ -7083,7 +7088,7 @@ export class App {
         const kind = action === 'irrigate' ? 'irrigation' : action;
         if (g.improveTile(u, kind as 'irrigation')) {
           // ZERO-MOVES-ORDER (b222): an order taken with no moves left says when it starts.
-          if (u.workFrom !== undefined) this.showToast(g.statusMessage);
+          if (u.workFrom !== undefined || kind === 'clean' || / that order already /.test(g.statusMessage)) this.showToast(g.statusMessage);
           this.selectNextMovableUnit();
         }
         else this.showToast(g.statusMessage || 'Cannot work here.');
@@ -7457,7 +7462,7 @@ export class App {
         const n = g.getUnitType(u.typeId).name;
         counts.set(n, (counts.get(n) ?? 0) + 1);
       }
-      const who = [...counts].map(([n, k]) => (k > 1 ? `${k} ${n}s` : `a ${n}`)).join(', ');
+      const who = [...counts].map(([n, k]) => (k > 1 ? unitCount(k, n) : aOrAn(n))).join(', ');
       return `0 shields after unit support (${plural(up, 'shield')} a turn pay for units from here${who ? `: ${who}` : ''}) — every build shows ∞. Fix: disband or rehome one of them (Rehome in another city with spare shields), or work a forest or hills tile from the city map.`;
     }
     return `${city.name} makes no shields, so every build shows ∞. Fix: click a forest, hills or mined tile on the city map to work it.`;
@@ -7939,11 +7944,15 @@ export class App {
         ${status === 'Awaiting orders' ? '' : `<span class="act-sum-status">${status}</span>`}`;
 
       if (ut.settler) {
-        const canFound = g.canFoundCity(u);
+        // FOUND-CITY-MID-CLEAN (b223): no moves left, no city this turn (Civ II).
+        const noMoves = u.movesLeft <= 0;
+        const canFound = g.canFoundCity(u) && !noMoves;
         const tooClose = !cityHere && g.tooCloseToCity(u.x, u.y);
-        const foundLabel = canFound ? 'Found City' : tooClose ? 'Too Close' : cityHere ? 'Tile Occupied' : 'Cannot Found';
+        const foundLabel = canFound ? 'Found City' : tooClose ? 'Too Close' : cityHere ? 'Tile Occupied' : noMoves && g.canFoundCity(u) ? 'Found City' : 'Cannot Found';
         const foundTitle = canFound
           ? 'Found a city here'
+          : noMoves && g.canFoundCity(u)
+            ? 'No moves left this turn: found the city next turn.'
           : cityHere
             ? 'Tile already has a city'
             : tooClose

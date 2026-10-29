@@ -254,7 +254,7 @@ import {
   syncEraMusic,
   playEraBed,
 } from './sound';
-import { plural, nounFor, aOrAn, wasWere, unitPlural } from './plural';
+import { plural, nounFor, aOrAn, wasWere, hasHave, unitPlural, unitCount } from './plural';
 
 
 const JOB_LABEL: Record<TerrainJob, string> = {
@@ -4224,7 +4224,7 @@ export class Game {
     const lastFor = new Map<City, Group>();
     for (const g of list) if (g.defender && g.at && emptied(g.at)) lastFor.set(g.at, g);
     const lines = list.map((g) => {
-      const who = g.n > 1 ? plural(g.n, g.name, unitPlural(g.name)) : g.name;
+      const who = g.n > 1 ? unitCount(g.n, g.name) : g.name;
       const where = g.at ? `in ${g.at.name}` : this.combatPlaceLabel(g.x, g.y, city);
       const bare = lastFor.get(g.at!) === g;
       return { g, text: `${who} ${where} (supported by ${city.name}) disbanded.${bare ? ` ${g.at!.name} is undefended.` : ''}` };
@@ -4861,6 +4861,12 @@ export class Game {
 
   foundCity(unit: Unit): boolean {
     if (!this.canFoundCity(unit)) return false;
+    // FOUND-CITY-MID-CLEAN (b223): as in Civ II, Build City needs movement points left — a
+    // Settlers/Engineers that has spent its turn (moving, or starting a job) founds next turn.
+    if (unit.civId === this.config.playerCivId && !(Number(unit.movesLeft) > 0)) {
+      this.statusMessage = `${this.getUnitType(unit.typeId).name} ${hasHave(this.getUnitType(unit.typeId).name)} no moves left: found the city next turn.`;
+      return false;
+    }
     // Consume settler before spawning the city so a later throw cannot leave a
     // living settler on the newly founded tile (UNIT-SUPPORT-BOOKKEEPING-AFTER-FOUND).
     const civId = unit.civId;
@@ -5041,6 +5047,11 @@ export class Game {
       // TOAST-IN-REPORT (b222): a refusal is a toast, not a Log/report line.
       if (chk.reason) this.statusMessage = chk.reason;
       return false;
+    }
+    // CLEAN-DOUBLE-LOG (b223): the same order again changes nothing and logs nothing.
+    if (unit.activity === kind && unit.orders === 'work') {
+      this.statusMessage = `${this.getUnitType(unit.typeId).name} ${hasHave(this.getUnitType(unit.typeId).name)} that order already (${JOB_LABEL[kind]}, ${plural(this.jobTurnsLeft(unit, kind), 'turn')} left).`;
+      return true;
     }
     this.clearGoto(unit);
     unit.fortified = false;
@@ -7798,7 +7809,7 @@ export class Game {
     const left = this.units.filter((o) => o.homeCityId === city.id && o.civId === u.civId && o.typeId === u.typeId).length;
     const who = left > 0 ? `one ${name}` : name;
     // NEAPOLIS-UPKEEP-WORDING (b220): "(2 more stays)" read oddly; say how many are left.
-    const rest = left > 0 ? `; ${plural(left, name)} left` : `; no ${name}${name.endsWith('s') ? '' : 's'} left`;
+    const rest = `; ${unitCount(Math.max(0, left), name)} left`;
     let sd = supportDisbandTurn.get(this);
     if (!sd) supportDisbandTurn.set(this, (sd = new Map()));
     sd.set(city.id, this.logTurn());
