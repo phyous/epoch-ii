@@ -70,3 +70,14 @@ test('b229 #2: Repeat building the unit just finished adds no "builds Warrior" c
   expect(chips.some((t) => /^Sumer built Warrior/.test(t))).toBe(true);
   expect(chips.filter((t) => /builds Warrior$/.test(t))).toEqual([]);
 });
+
+test('b229 #3: "stops repeating Settler" is never followed by building a Settler, and names what the city builds instead', async ({ page }) => {
+  test.setTimeout(240_000);
+  await load(page);
+  for (let i = 0; i < 6; i++) await endTurn(page);
+  const log = (await logTexts(page)).filter((t) => /stops repeating|Babylon builds|producing/.test(t));
+  const stops = log.filter((t) => /stops repeating/.test(t) && Number(t.split("|")[0]) > 40);
+  for (const t of stops) expect(t).toMatch(/ (It builds (?!Settler)[A-Z][\w ]+ instead|Choose what it builds next)\.$/);
+  const babylon = await page.evaluate(() => (window as any).__epochGame.cities.find((x: any) => x.name === 'Babylon').production);
+  if (stops.some((t) => /Babylon stops repeating Settler.* instead\./.test(t))) expect(babylon).not.toBe('settler');
+});

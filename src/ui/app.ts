@@ -14455,17 +14455,14 @@ export class App {
       const flag = this.cityAutoProd(city, entry?.finishedId ?? null);
       let pick: string | null = null;
       let repeatBlocked = false;
+      let blockedId: string | null = null;
       if (flag === 'repeat' && entry?.finishedId && UNIT_TYPES.some((u) => u.id === entry.finishedId)) {
         try {
           if (canProduce(g.playerCiv, entry.finishedId) && g.cityCanProduce(city, entry.finishedId)) pick = entry.finishedId;
           // REBUILD-AFTER-DISBAND (b206): Repeat skips a unit the city can no longer support
           // (Pompeii rebuilt the Warrior upkeep had just disbanded); the advisor picks instead.
           if (pick && g.unitSupportWarning(city, pick)) {
-            const nm = UNIT_TYPES.find((u) => u.id === pick)?.name ?? pick;
-            // REPEAT-STOP-EVERY-TURN (b228): an idle city that stays idle said this every turn
-            // (Pompeii T737-T740); it is said once until the city builds something again.
-            if (this.repeatStopSaid.get(city.id) !== pick) g.log(`${city.name} stops repeating ${nm}: it could not support another one.`, 'info', city, [pid]);
-            this.repeatStopSaid.set(city.id, pick);
+            blockedId = pick;
             pick = null;
             repeatBlocked = true;
           }
@@ -14479,8 +14476,23 @@ export class App {
       // wonder (or nothing to repeat) still asks.
       if (!pick && !repeatBlocked && flag === 'repeat' && (city as { autoProd?: string }).autoProd == null && this.storedProdAsk() === null) continue;
       if (!pick) pick = this.suggestProduction(city);
+      // REPEAT-STOP-SAYS-PICK (b229 #3): the advisor's fallback never picks the very unit
+      // Repeat just refused (Babylon "stops repeating Settler" and then built a Settler).
+      if (blockedId && pick === blockedId) pick = null;
       if (!pick && mode === 'never') {
         pick = canProduce(g.playerCiv, 'coinage') ? 'coinage' : null;
+      }
+      if (blockedId) {
+        // REPEAT-STOP-EVERY-TURN (b228): said once until the city builds something again.
+        // b229 #3: said only when the city goes on to something itself, naming it ("… and
+        // builds Temple instead"); when the picker asks, it says why (can't support) and the
+        // player's own choice (QA: Temple) is not followed by "stops repeating Settler".
+        if (this.repeatStopSaid.get(city.id) !== blockedId) {
+          const nm = UNIT_TYPES.find((u) => u.id === blockedId)?.name ?? blockedId;
+          const pn = pick ? (UNIT_TYPES.find((u) => u.id === pick)?.name ?? BUILDINGS.find((b) => b.id === pick)?.name ?? pick) : null;
+          g.log(`${city.name} stops repeating ${nm}: it could not support another one. ${pn ? `It builds ${pn} instead.` : 'Choose what it builds next.'}`, 'info', city, [pid]);
+        }
+        this.repeatStopSaid.set(city.id, blockedId);
       }
       if (!pick) continue;
       // An automatic pick must not turn an unset When done into a stored choice.
